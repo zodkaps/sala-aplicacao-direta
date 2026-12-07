@@ -1,6 +1,12 @@
-// Registrar uma saída ou uma entrada: foto, material, quantidade, quem retirou
-// (ou recebeu) e quem acompanhou. Uma tela só, de cima para baixo, com o botão
-// grande no fim — feita para o polegar.
+// Registrar uma saída ou uma entrada: foto, material, quantidade e quem retirou
+// (ou recebeu). Uma tela só, de cima para baixo, com o botão grande no fim —
+// feita para o polegar.
+//
+// Na saída (07/12/2026, contra fraude), quem acompanha a retirada é a conta que
+// está registrando — não se escolhe outra pessoa — e quem retira assina com o
+// dedo no fim, depois de ver o resumo do que está levando. Mudou o material, a
+// quantidade, quem retira ou onde vai ser aplicada? A assinatura sai e se assina
+// de novo: ela vale para o que estava escrito na hora.
 //
 // A foto começa a subir assim que é tirada: quando a pessoa termina de
 // preencher, ela normalmente já chegou, e registrar é só gravar a linha.
@@ -14,6 +20,7 @@ import { caminhoFoto, miniaturaDe, lerQuantidade, formatarQtd, normalizar } from
 import {
   seletor, detalheMaterial, detalhePessoa, detalheFrota, dialogoMaterial, dialogoPessoa, dialogoFrota,
 } from "./comum.js";
+import { quadroDeAssinatura, svgDaAssinatura } from "../assinatura.js";
 
 const GUARDA_RESP = "sad.responsavel";
 
@@ -45,8 +52,10 @@ export function telaRegistrar(raiz, tipo, ctx) {
     material: inicial && inicial.ativo ? inicial : null,
     retirante: null,
     frota: null,
-    responsavel: responsavelPadrao(),
+    responsavel: saida ? null : responsavelPadrao(),
   };
+  // Quem acompanha a saída: a conta logada (o banco grava quem registrou).
+  const nomeDaConta = (D.estado.perfil && D.estado.perfil.nome) || (supa.eu() && supa.eu().email) || "a sua conta";
   const enviadas = new Set();
   // O aviso vermelho de "Falta…" some assim que a pessoa mexe no que faltava.
   let erroCaixa = null;
@@ -121,7 +130,7 @@ export function telaRegistrar(raiz, tipo, ctx) {
     titulo: "Material", vazio: "Nome, referência ou código Protheus", tipoRecente: "material",
     itens: () => D.estado.materiais, campos: (m) => [m.descricao, m.referencia, m.codigo, m.local],
     rotulo: (m) => m.descricao, detalhe: detalheMaterial, valor: f.material, foto: (m) => m.foto || null,
-    aoMudar: (m) => { f.material = m; mostrarUnidade(); if (m) { secMaterial.classList.remove("falta"); limparErro(); } },
+    aoMudar: (m) => { f.material = m; mostrarUnidade(); mudouOQueSeAssina(); if (m) { secMaterial.classList.remove("falta"); limparErro(); } },
     criar: (termo) => dialogoMaterial({ descricao: termo }), textoCriar: "Cadastrar material",
   });
   const secMaterial = el("section", { class: "passo" },
@@ -134,8 +143,9 @@ export function telaRegistrar(raiz, tipo, ctx) {
     const base = Number.isFinite(v) ? v : 0;
     qtd.value = paraCampo(Math.max(1, Math.round((base + d) * 1000) / 1000));
     mostrarUnidade();
+    mudouOQueSeAssina();
   };
-  qtd.addEventListener("input", () => { mostrarUnidade(); limparErro(); });
+  qtd.addEventListener("input", () => { mostrarUnidade(); mudouOQueSeAssina(); limparErro(); });
   qtd.addEventListener("focus", () => qtd.select());
   const secQtd = el("section", { class: "passo" },
     el("h2", {}, el("span", { class: "num" }, "3"), "Quantidade"),
@@ -166,19 +176,19 @@ export function telaRegistrar(raiz, tipo, ctx) {
   };
   const selRetirante = saida ? seletor({
     ...opcoesPessoa, titulo: "Quem está retirando", vazio: "Nome ou matrícula de quem retira",
-    aoMudar: (p) => { f.retirante = p; if (p) { secRetirante.classList.remove("falta"); limparErro(); } },
+    aoMudar: (p) => { f.retirante = p; mudouOQueSeAssina(); if (p) { secRetirante.classList.remove("falta"); limparErro(); } },
   }) : null;
   const secRetirante = saida ? el("section", { class: "passo" },
     el("h2", {}, el("span", { class: "num" }, "4"), "Quem está retirando"), selRetirante.raiz) : null;
 
   // Onde a peça vai ser aplicada: a frota da lista, ou outro lugar escrito.
   const destino = el("input", { type: "text", maxlength: 80, autocomplete: "off", placeholder: "Ex.: oficina, compressor, eixo traseiro" });
-  destino.addEventListener("input", () => { if (destino.value.trim()) { secOnde.classList.remove("falta"); limparErro(); } });
+  destino.addEventListener("input", () => { mudouOQueSeAssina(); if (destino.value.trim()) { secOnde.classList.remove("falta"); limparErro(); } });
   const selFrota = saida ? seletor({
     titulo: "Frota", vazio: "Número da frota", tipoRecente: "frota",
     itens: () => D.estado.frotas, campos: (x) => [x.numero, x.descricao, x.placa],
     rotulo: (x) => `Frota ${x.numero}`, detalhe: detalheFrota,
-    aoMudar: (x) => { f.frota = x; if (x) { secOnde.classList.remove("falta"); limparErro(); } },
+    aoMudar: (x) => { f.frota = x; mudouOQueSeAssina(); if (x) { secOnde.classList.remove("falta"); limparErro(); } },
     criar: () => dialogoFrota({}), podeCriar: () => D.ehAdmin(), textoCriar: "Cadastrar frota",
   }) : null;
   const secOnde = saida ? el("section", { class: "passo" },
@@ -187,22 +197,61 @@ export function telaRegistrar(raiz, tipo, ctx) {
     campo("Outro local ou complemento", destino,
       "Se não for frota: oficina, compressor… Se for, a posição (opcional).")) : null;
 
-  const selResp = seletor({
+  // Na entrada, quem recebeu se escolhe; na saída, quem acompanha é a conta.
+  const selResp = saida ? null : seletor({
     ...opcoesPessoa, tipoRecente: "responsavel", valor: f.responsavel,
-    titulo: saida ? "Quem acompanhou a retirada" : "Quem recebeu",
-    vazio: saida ? "Quem acompanhou a retirada" : "Quem recebeu o material",
+    titulo: "Quem recebeu", vazio: "Quem recebeu o material",
     aoMudar: (p) => { f.responsavel = p; if (p) { secResp.classList.remove("falta"); limparErro(); } },
   });
-  const secResp = el("section", { class: "passo" },
-    el("h2", {}, el("span", { class: "num" }, saida ? "6" : "4"), saida ? "Quem acompanhou a retirada" : "Quem recebeu o material"),
+  const secResp = saida ? null : el("section", { class: "passo" },
+    el("h2", {}, el("span", { class: "num" }, "4"), "Quem recebeu o material"),
     selResp.raiz);
 
-  // ── 6. o resto (opcional) ──
+  // ── 7. a assinatura de quem retira (saída) ──
+  const resumoAssinar = el("p", { class: "assinar-resumo" });
+  const avisoAssinatura = el("p", { class: "assinar-aviso", role: "status", hidden: true });
+  const quadro = saida ? quadroDeAssinatura({
+    aoMudar: () => {
+      avisoAssinatura.hidden = true;
+      if (quadro.suficiente()) { secAssinatura.classList.remove("falta"); limparErro(); }
+    },
+  }) : null;
+  const secAssinatura = saida ? el("section", { class: "passo passo-assinatura" },
+    el("h2", {}, el("span", { class: "num" }, "7"), "Assinatura de quem retirou"),
+    resumoAssinar,
+    quadro.raiz,
+    avisoAssinatura,
+    el("p", { class: "acompanhante" }, icone("pessoa", 18),
+      el("span", {}, "Acompanhou: ", el("strong", {}, nomeDaConta),
+        el("small", {}, " — a conta que está registrando. Não se escolhe outra pessoa.")))) : null;
+
+  /** O que quem retira está assinando, com o que está escrito agora. */
+  function atualizarResumo() {
+    if (!saida) return;
+    const m = f.material;
+    const q = lerQuantidade(qtd.value);
+    const onde = [f.frota ? `frota ${f.frota.numero}` : "", destino.value.trim()].filter(Boolean).join(" · ");
+    resumoAssinar.textContent = m && q > 0 && f.retirante
+      ? `${f.retirante.nome} retira ${formatarQtd(q)} ${m.unidade} de ${m.descricao}${onde ? ` para ${onde}` : ""}. Confira e assine.`
+      : "Preencha o que está saindo e quem retira; depois quem retira confere e assina aqui.";
+  }
+
+  function mudouOQueSeAssina() {
+    if (!quadro) return;
+    if (!quadro.vazio()) {
+      quadro.limpar();
+      avisoAssinatura.textContent = "Mudou o que foi assinado: assine de novo.";
+      avisoAssinatura.hidden = false;
+    }
+    atualizarResumo();
+  }
+
+  // ── o resto (opcional) ──
   const entreguePor = el("input", { type: "text", maxlength: 80, autocomplete: "off", placeholder: "Fornecedor ou quem trouxe" });
   const documento = el("input", { type: "text", maxlength: 40, autocomplete: "off", placeholder: "Nota fiscal, requisição…" });
   const obs = el("textarea", { rows: 2, maxlength: 300 });
   const secExtra = el("section", { class: "passo" },
-    el("h2", {}, el("span", { class: "num" }, saida ? "7" : "5"), "Detalhes ", el("small", {}, "(opcional)")),
+    el("h2", {}, el("span", { class: "num" }, saida ? "6" : "5"), "Detalhes ", el("small", {}, "(opcional)")),
     !saida ? campo("Entregue por", entreguePor) : null,
     !saida ? campo("Documento", documento) : null,
     campo("Observação", obs));
@@ -223,8 +272,9 @@ export function telaRegistrar(raiz, tipo, ctx) {
     if (!(q > 0)) faltas.push([secQtd, "a quantidade"]);
     if (saida && !f.retirante) faltas.push([secRetirante, "quem está retirando"]);
     if (saida && !f.frota && !destino.value.trim()) faltas.push([secOnde, "onde vai ser aplicada"]);
-    if (!f.responsavel) faltas.push([secResp, saida ? "quem acompanhou" : "quem recebeu"]);
-    for (const s of [secFoto, secMaterial, secQtd, secRetirante, secOnde, secResp]) if (s) s.classList.remove("falta");
+    if (!saida && !f.responsavel) faltas.push([secResp, "quem recebeu"]);
+    if (saida && !quadro.suficiente()) faltas.push([secAssinatura, "a assinatura de quem retirou"]);
+    for (const s of [secFoto, secMaterial, secQtd, secRetirante, secOnde, secResp, secAssinatura]) if (s) s.classList.remove("falta");
     if (faltas.length) {
       for (const [s] of faltas) s.classList.add("falta");
       mostrarErro(`Falta ${juntar(faltas.map((x) => x[1]))}.`);
@@ -240,16 +290,17 @@ export function telaRegistrar(raiz, tipo, ctx) {
     }
 
     const soltar = ocupar(botao, "Enviando a foto…");
-    const linha = {
-      tipo, material_id: f.material.id, quantidade: q, foto: f.caminho,
-      responsavel_id: f.responsavel.id, obs: obs.value.trim() || null,
-    };
+    const linha = { tipo, material_id: f.material.id, quantidade: q, foto: f.caminho, obs: obs.value.trim() || null };
     if (saida) {
       linha.retirante_id = f.retirante.id;
       linha.frota_id = f.frota ? f.frota.id : null;
       linha.destino = destino.value.trim() || null;
+      linha.assinatura = quadro.caminho();
+    } else {
+      linha.responsavel_id = f.responsavel.id;
+      linha.entregue_por = entreguePor.value.trim() || null;
+      linha.documento = documento.value.trim() || null;
     }
-    else { linha.entregue_por = entreguePor.value.trim() || null; linha.documento = documento.value.trim() || null; }
 
     try {
       await garantirFoto();
@@ -271,11 +322,11 @@ export function telaRegistrar(raiz, tipo, ctx) {
 
     registrado = true;
     D.aplicarMovimento(f.material.id, tipo, q);
-    try { localStorage.setItem(GUARDA_RESP, JSON.stringify(f.responsavel.id)); } catch { /* nada */ }
-    sucesso(q);
+    if (!saida) try { localStorage.setItem(GUARDA_RESP, JSON.stringify(f.responsavel.id)); } catch { /* nada */ }
+    sucesso(q, linha.assinatura);
   }
 
-  function sucesso(q) {
+  function sucesso(q, assinatura) {
     const m = D.materialPorId(f.material.id) || f.material;
     raiz.replaceChildren(el("section", { class: `sucesso ${tipo}` },
       el("div", { class: "marca-ok" }, icone("visto", 56)),
@@ -283,9 +334,10 @@ export function telaRegistrar(raiz, tipo, ctx) {
       el("img", { class: "previa pequena", src: f.foto.previa, alt: "" }),
       el("p", { class: "resumo" }, `${formatarQtd(q)} ${m.unidade} · ${m.descricao}`),
       el("p", {}, saida
-        ? `Retirou: ${f.retirante.nome} · Acompanhou: ${f.responsavel.nome}`
+        ? `Retirou: ${f.retirante.nome} · Acompanhou: ${nomeDaConta}`
           + (f.frota ? ` · Frota ${f.frota.numero}` : destino.value.trim() ? ` · ${destino.value.trim()}` : "")
         : `Recebeu: ${f.responsavel.nome}`),
+      saida ? el("div", { class: "assinatura-feita" }, svgDaAssinatura(assinatura, `Assinatura de ${f.retirante.nome}`)) : null,
       el("p", { class: "saldo-agora" }, `Saldo agora: ${formatarQtd(m.saldo)} ${m.unidade}`),
       el("div", { class: "acoes coluna" },
         el("button", { type: "button", class: `botao grande ${tipo}`, onclick: () => ctx.redesenhar() },
@@ -299,14 +351,15 @@ export function telaRegistrar(raiz, tipo, ctx) {
       el("span", { class: `etiqueta ${tipo}` }, saida ? "Saída" : "Entrada"),
       el("h1", {}, saida ? "Saída de material" : "Entrada de material"),
       el("p", {}, saida ? "Material saindo da sala de aplicação direta." : "Material chegando na sala de aplicação direta.")),
-    secFoto, secMaterial, secQtd, secRetirante, secOnde, secResp, secExtra,
+    secFoto, secMaterial, secQtd, secRetirante, secOnde, secResp, secExtra, secAssinatura,
     el("div", { class: "rodape-acao" }, erroCaixa, botao),
   ].filter(Boolean)); // append(null) escreveria "null" na tela
+  atualizarResumo();
 
   return {
-    parar() { if (f.foto) URL.revokeObjectURL(f.foto.previa); },
+    parar() { if (f.foto) URL.revokeObjectURL(f.foto.previa); if (quadro) quadro.parar(); },
     async podeSair() {
-      if (registrado || !(f.foto || f.material || f.retirante || f.frota)) return true;
+      if (registrado || !(f.foto || f.material || f.retirante || f.frota || (quadro && !quadro.vazio()))) return true;
       return confirmar(saida ? "Descartar esta saída sem registrar?" : "Descartar esta entrada sem registrar?",
         { sim: "Descartar", nao: "Continuar preenchendo", perigo: true });
     },

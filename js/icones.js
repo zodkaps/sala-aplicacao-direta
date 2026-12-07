@@ -29,6 +29,7 @@ const DESENHOS = {
   vistoria: '<rect x="5" y="4.5" width="14" height="16" rx="2"/><path d="M9 4.5V3h6v1.5"/><path d="M8.7 12.8l2.2 2.2 4.4-4.6"/>',
   qr: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><path d="M13.5 13.5h3v3h-3zM18.5 18.5h2v2h-2zM16.5 16.5h2v2h-2z"/>',
   imprimir: '<path d="M7 9V3.5h10V9"/><rect x="3.5" y="9" width="17" height="7.5" rx="2"/><path d="M7 14h10v6.5H7z"/>',
+  relatorio: '<path d="M6 3.5h8.5l3.5 3.5v13.5H6z"/><path d="M14.5 3.5V7H18"/><path d="M9 10.5h6M9 13.5h4"/><path d="M8.8 18c.9-1.3 1.7-1.3 2.1-.3.4.9 1 .9 1.7-.1.6-.8 1.2-.8 1.6 0"/>',
 };
 
 const TAG = /<(path|circle|rect)\s+([^>]*?)\/>/g;

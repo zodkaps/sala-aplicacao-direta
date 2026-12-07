@@ -1,7 +1,8 @@
 // Os acessos ao site (só o administrador): criar a conta de alguém com uma
-// senha provisória, escolher o acesso de cada um e dar senha nova a quem
-// esqueceu. Criar conta e trocar senha passam pela função `acessos` do
-// Supabase — a chave de administrador fica lá, nunca no site.
+// senha provisória, escolher o acesso de cada um, dar senha nova a quem
+// esqueceu e trocar o e-mail de entrar. Criar conta, trocar senha e trocar
+// e-mail passam pela função `acessos` do Supabase — a chave de administrador
+// fica lá, nunca no site.
 
 import { el, campo, ocupar, aviso, janela } from "../ui.js";
 import * as supa from "../supa.js";
@@ -10,6 +11,18 @@ import { PAPEIS, quando, senhaFraca, gerarSenha, emailValido, emailSemFinal } fr
 import { titulo } from "./comum.js";
 
 const ACESSOS_CRIAVEIS = ["consulta", "operador", "admin"];
+const NAO_VALE = "Esse e-mail não vale: sem acento nem espaço, e com um @ só (ex.: nome.sobrenome@empresa).";
+
+/** E-mail sem o final (.com.br) vale: é só o nome de entrar. O aviso é para
+ *  conferir antes: a pessoa vai digitar exatamente assim. */
+function avisoSemFinal(campoEmail, id) {
+  const aviso = el("small", { class: "ajuda", id, hidden: true },
+    "Sem o final (.com.br…): serve para entrar no site — a pessoa vai digitar exatamente assim.");
+  campoEmail.setAttribute("aria-describedby", id);
+  campoEmail.addEventListener("input", () => { aviso.hidden = true; });
+  campoEmail.addEventListener("change", () => { aviso.hidden = !emailSemFinal(campoEmail.value.trim().toLowerCase()); });
+  return aviso;
+}
 
 export async function contarPendentes() {
   if (!D.ehAdmin()) return 0;
@@ -57,16 +70,8 @@ export function telaAcessos(raiz) {
 
   // ── criar acesso ──
   const nome = el("input", { type: "text", maxlength: 80, autocomplete: "off", autocapitalize: "words" });
-  const email = el("input", {
-    type: "email", maxlength: 254, autocomplete: "off", inputmode: "email", autocapitalize: "none",
-    "aria-describedby": "email-sem-final",
-  });
-  // E-mail sem o final (.com.br) vale: é só o nome de entrar. O aviso é para a
-  // pessoa conferir antes, porque depois de criada a conta o e-mail não muda.
-  const semFinal = el("small", { class: "ajuda", id: "email-sem-final", hidden: true },
-    "Sem o final (.com.br…): serve para entrar no site — a pessoa vai digitar exatamente assim.");
-  email.addEventListener("input", () => { semFinal.hidden = true; });
-  email.addEventListener("change", () => { semFinal.hidden = !emailSemFinal(email.value.trim().toLowerCase()); });
+  const email = el("input", { type: "email", maxlength: 254, autocomplete: "off", inputmode: "email", autocapitalize: "none" });
+  const semFinal = avisoSemFinal(email, "email-sem-final");
   const papel = el("select", {}, ...ACESSOS_CRIAVEIS.map((v) => el("option", { value: v, selected: v === "operador" }, PAPEIS[v])));
   const prov = campoProvisoria();
   const erro = el("p", { class: "erro-campo", hidden: true });
@@ -81,7 +86,7 @@ export function telaAcessos(raiz) {
     const s = prov.senha.value;
     const problema = n.length < 2 ? "Escreva o nome da pessoa."
       : !e ? "Escreva o e-mail da pessoa (é com ele que ela entra)."
-        : !emailValido(e) ? "Esse e-mail não vale: sem acento nem espaço, e com um @ só (ex.: nome.sobrenome@empresa)."
+        : !emailValido(e) ? NAO_VALE
           : senhaFraca(s);
     if (problema) { erro.textContent = problema; erro.hidden = false; return; }
     const soltar = ocupar(criar, "Criando…");
@@ -126,12 +131,51 @@ export function telaAcessos(raiz) {
       }
     });
     const novaSenha = el("button", { type: "button", class: "botao", onclick: () => dialogoSenha(a) }, "Senha nova");
+    const novoEmail = el("button", { type: "button", class: "botao", onclick: () => dialogoEmail(a, eu) }, "Trocar e-mail");
     return el("div", { class: `acesso${a.papel === "pendente" ? " pendente" : ""}` },
       el("div", { class: "acesso-cabeca" },
         el("strong", {}, a.nome || "(sem nome)"),
         el("small", {}, a.email),
         el("small", {}, `Conta criada ${quando(a.criado_em)}${a.ultimo_acesso ? ` · último acesso ${quando(a.ultimo_acesso)}` : " · nunca entrou"}`)),
-      el("div", { class: "acesso-campos" }, nomeConta, sel, eu ? el("small", {}, "(você)") : salvar, novaSenha));
+      el("div", { class: "acesso-campos" }, nomeConta, sel, eu ? el("small", {}, "(você)") : salvar,
+        el("div", { class: "acesso-mais" }, novaSenha, novoEmail)));
+  }
+
+  function dialogoEmail(a, eu) {
+    return janela(`Trocar o e-mail: ${a.nome || a.email}`, (fechar) => {
+      const novo = el("input", {
+        type: "email", maxlength: 254, autocomplete: "off", inputmode: "email", autocapitalize: "none", value: a.email || "",
+      });
+      const semFinalNovo = avisoSemFinal(novo, `sem-final-${a.id}`);
+      const erroE = el("p", { class: "erro-campo", hidden: true });
+      const ok = el("button", { type: "button", class: "botao primario" }, "Trocar o e-mail");
+      ok.addEventListener("click", async () => {
+        erroE.hidden = true;
+        const e = novo.value.trim().toLowerCase();
+        const problema = !e ? "Escreva o e-mail novo."
+          : !emailValido(e) ? NAO_VALE
+            : e === String(a.email || "").toLowerCase() ? "Esse já é o e-mail dessa conta." : "";
+        if (problema) { erroE.textContent = problema; erroE.hidden = false; return; }
+        const soltar = ocupar(ok, "Trocando…");
+        try {
+          await supa.funcao("acessos", { acao: "email", id: a.id, email: e });
+          fechar(true);
+          aviso(eu ? `E-mail trocado. Da próxima vez, entre com ${e}.` : `E-mail trocado: ${a.nome || "a pessoa"} entra agora com ${e}.`, "ok", 7000);
+          await carregar();
+        } catch (x) {
+          soltar();
+          erroE.textContent = x.message; erroE.hidden = false;
+        }
+      });
+      return [
+        el("p", { class: "pergunta" }, eu
+          ? "É a sua conta: você continua dentro, e da próxima vez entra com o e-mail novo. A senha não muda."
+          : "A pessoa passa a entrar com o e-mail novo, e o antigo para de valer. A senha não muda. Avise a pessoa."),
+        el("div", { class: "campo-email" }, campo("E-mail novo", novo), semFinalNovo),
+        erroE,
+        el("div", { class: "acoes" }, el("button", { type: "button", class: "botao", onclick: () => fechar() }, "Voltar"), ok),
+      ];
+    });
   }
 
   function dialogoSenha(a) {
@@ -174,7 +218,7 @@ export function telaAcessos(raiz) {
     el("dl", { class: "ficha papeis" },
       el("dt", {}, "Só consulta (supervisor)"), el("dd", {}, "vê estoque, histórico e fotos; não registra nada"),
       el("dt", {}, "Registra entradas e saídas"), el("dd", {}, "também registra e cadastra pessoa e material"),
-      el("dt", {}, "Administrador"), el("dd", {}, "também faz a vistoria, apaga registros, cadastra frotas e cria acessos")),
+      el("dt", {}, "Administrador"), el("dd", {}, "também faz a vistoria, apaga registros, cadastra frotas e cuida dos acessos (criar, senha nova, trocar e-mail)")),
     el("h2", { class: "titulo-secao" }, "Contas"),
     corpo);
   carregar();

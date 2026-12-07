@@ -8,6 +8,8 @@
 
 const RE_FOTO = /^[0-9]{4}\/[0-9]{2}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-p)?\.jpg$/;
 const RE_FOTO_MOV = /^[0-9]{4}\/[0-9]{2}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
+// o mesmo padrão da assinatura que o banco confere (assinatura_formato)
+const RE_ASSINATURA = /^(M[0-9]{1,3} [0-9]{1,3}(l-?[0-9]{1,3} -?[0-9]{1,3}( -?[0-9]{1,3} -?[0-9]{1,3})*)?)+$/;
 
 export function criarBanco() {
   return {
@@ -85,6 +87,9 @@ function historico(db) {
       referencia: m.referencia ?? null, frota_id: mv.frota_id ?? null,
       frota: f ? f.numero : null, frota_descricao: f ? f.descricao : null,
       saldo_antes: mv.saldo_antes ?? null, contado: mv.contado ?? null, material_foto: m.foto ?? null,
+      // desde 07/12/2026 quem acompanha a saída é a conta que registrou
+      acompanhou: mv.tipo === "saida" ? nome(db.pessoas, mv.responsavel_id) || nome(db.perfis, mv.registrado_por) : null,
+      assinada: mv.assinatura != null,
     };
   });
 }
@@ -104,6 +109,8 @@ function compara(linha, col, op, val) {
     case "eq": return String(x) === String(valorDe(val));
     case "gte": return x != null && (typeof x === "number" ? x >= Number(val) : String(x) >= val);
     case "lt": return x != null && (typeof x === "number" ? x < Number(val) : String(x) < val);
+    case "gt": return x != null && (typeof x === "number" ? x > Number(val) : String(x) > val);
+    case "in": return val.replace(/^\(|\)$/g, "").split(",").some((v) => String(x) === String(valorDe(v)));
     case "is": return val === "null" ? x == null : x === valorDe(val);
     case "ilike": {
       let v = val.replace(/^"|"$/g, "");
@@ -176,18 +183,31 @@ function adminDoBanco(db) {
           const id = criarUsuario(db, { email, senha: password, nome: user_metadata.nome });
           return { data: { user: { id } }, error: null };
         },
-        async updateUserById(id, { password }) {
+        async updateUserById(id, { password, email }) {
           const u = db.usuarios.find((x) => x.id === id);
           if (!u) return { data: null, error: { message: "User not found" } };
-          u.senha = password;
-          return { data: {}, error: null };
+          if (email !== undefined) {
+            if (!EMAIL_DO_SUPABASE.test(email)) return { data: null, error: { status: 400, code: "validation_failed", message: "Unable to validate email address: invalid format" } };
+            if (db.usuarios.some((x) => x.id !== id && x.email === email)) {
+              return { data: null, error: { status: 422, code: "email_exists", message: "A user with this email address has already been registered" } };
+            }
+            u.email = email;
+            // o gatilho ao_mudar_email do banco leva o e-mail novo ao perfil
+            const p = db.perfis.find((x) => x.id === id);
+            if (p) p.email = email;
+          }
+          if (password !== undefined) u.senha = password;
+          return { data: { user: { id, email: u.email } }, error: null };
         },
       },
     },
     from() {
       return {
         update: (campos) => ({ eq: async (_c, id) => { const p = db.perfis.find((x) => x.id === id); if (p) Object.assign(p, campos); return { error: null }; } }),
-        select: () => ({ eq: (_c, id) => ({ maybeSingle: async () => ({ data: db.perfis.some((x) => x.id === id) ? { id } : null, error: null }) }) }),
+        select: () => ({ eq: (_c, id) => ({ maybeSingle: async () => {
+          const p = db.perfis.find((x) => x.id === id);
+          return { data: p ? { id: p.id, email: p.email } : null, error: null };
+        } }) }),
       };
     },
   };
@@ -252,7 +272,7 @@ export async function instalar(context, base, db) {
 
     // ── a função `acessos` ──
     if (caminho === "/functions/v1/acessos") {
-      if (papel !== "admin") return json(route, 403, { erro: "Só o administrador cria acessos e troca senhas." });
+      if (papel !== "admin") return json(route, 403, { erro: "Só o administrador cuida dos acessos." });
       const { tratar } = await import("../supabase/functions/acessos/logica.js");
       const r = await tratar(texto(), adminDoBanco(db));
       return json(route, r.status, r.corpo);
@@ -327,11 +347,16 @@ export async function instalar(context, base, db) {
       frotas: () => (podeVer(papel) ? db.frotas : []),
       estoque: () => (podeVer(papel) ? estoque(db) : []),
       historico: () => (podeVer(papel) ? historico(db) : []),
+      movimentacoes: () => (podeVer(papel) ? db.movimentacoes : []),
     };
 
     if (metodo === "GET") {
       if (!tabelas[alvo]) return json(route, 404, { message: `tabela não imitada: ${alvo}` });
-      return json(route, 200, aplicar(tabelas[alvo](), params));
+      const linhas = aplicar(tabelas[alvo](), params);
+      const sel = params.get("select");
+      if (!sel || sel === "*") return json(route, 200, linhas);
+      const cols = sel.split(",");
+      return json(route, 200, linhas.map((l) => Object.fromEntries(cols.map((c) => [c, l[c] ?? null]))));
     }
 
     if (metodo === "POST") {
@@ -373,7 +398,7 @@ export async function instalar(context, base, db) {
         return json(route, 201, [linha]);
       }
       if (alvo === "movimentacoes") {
-        const permitidas = ["tipo", "material_id", "quantidade", "foto", "retirante_id", "responsavel_id", "frota_id", "entregue_por", "documento", "destino", "obs", "contado"];
+        const permitidas = ["tipo", "material_id", "quantidade", "foto", "retirante_id", "responsavel_id", "frota_id", "entregue_por", "documento", "destino", "obs", "contado", "assinatura"];
         const sobra = Object.keys(corpo).filter((k) => !permitidas.includes(k));
         if (sobra.length) return json(route, 403, { code: "42501", message: `permission denied for table movimentacoes (${sobra})` });
         if (corpo.tipo === "ajuste") {
@@ -385,9 +410,26 @@ export async function instalar(context, base, db) {
             quantidade: Math.round((corpo.contado - saldoAntes) * 1000) / 1000, contado: corpo.contado, saldo_antes: saldoAntes,
             foto: null, retirante_id: null, responsavel_id: null, frota_id: null, entregue_por: null, documento: null, destino: null,
             obs: corpo.obs ?? null, registrado_por: eu, registrado_em: agora, cancelada_em: null, cancelada_por: null, motivo_cancelamento: null,
+            assinatura: null,
           };
           db.movimentacoes.push(linha);
           return json(route, 201, [{ id: linha.id, quantidade: linha.quantidade, saldo_antes: linha.saldo_antes, contado: linha.contado }]);
+        }
+        // o gatilho antes_de_registrar: na saída quem acompanha é a conta (o
+        // responsável escolhido some) e a assinatura é obrigatória; na entrada
+        // não há assinatura e quem recebeu é obrigatório
+        if (corpo.tipo === "saida") {
+          corpo.responsavel_id = null;
+          if (corpo.assinatura == null) {
+            return json(route, 400, { code: "P0001", message: "Falta a assinatura de quem retirou. Se o site não pediu a assinatura, feche e abra o site para atualizar." });
+          }
+        } else {
+          corpo.assinatura = null;
+          if (!corpo.responsavel_id) return json(route, 400, { code: "P0001", message: "Falta quem recebeu o material." });
+        }
+        if (corpo.assinatura != null && !(typeof corpo.assinatura === "string" && corpo.assinatura.length >= 12 &&
+          corpo.assinatura.length <= 40000 && RE_ASSINATURA.test(corpo.assinatura))) {
+          return json(route, 400, { code: "23514", message: 'new row for relation "movimentacoes" violates check constraint "assinatura_formato"' });
         }
         const o = db.objetos.get(corpo.foto);
         if (!RE_FOTO_MOV.test(corpo.foto || "")) return json(route, 400, { code: "23514", message: "violates check constraint movimentacoes_foto_check" });

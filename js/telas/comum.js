@@ -1,15 +1,16 @@
 // Peças usadas por várias telas: o seletor de material/pessoa/frota, os
 // cadastros (com a foto de referência do material), a lista de movimentações
-// (com miniatura) e a ficha de cada uma — com cancelar e apagar, para o
-// administrador.
+// (com miniatura) e a ficha de cada uma — com a assinatura de quem retirou,
+// e cancelar e apagar, para o administrador.
 
 import { el, janela, aviso, campo, ocupar, perguntar, confirmar } from "../ui.js";
 import * as supa from "../supa.js";
 import * as D from "../dados.js";
 import { prepararFoto, novoId } from "../foto.js";
 import { icone } from "../icones.js";
+import { svgDaAssinatura } from "../assinatura.js";
 import {
-  filtrar, formatarQtd, quando, dataHora, miniaturaDe, caminhoFoto, termoSeguro, lerQuantidade, UNIDADES,
+  filtrar, formatarQtd, quando, dataHora, miniaturaDe, caminhoFoto, termoSeguro, lerQuantidade, UNIDADES, paraCSV,
 } from "../texto.js";
 
 export const detalheMaterial = (m) => [
@@ -363,11 +364,14 @@ export function dialogoFrota(inicial = {}) {
 
 // ── as movimentações ───────────────────────────────────────────────────────
 
-/** Os filtros da vista `historico`, em formato de endereço do PostgREST. */
-export function filtroHistorico({ tipo, desde, termo, materialId, pessoaId, frotaId } = {}) {
+/** Os filtros da vista `historico`, em formato de endereço do PostgREST.
+ *  `tipo` "movimento" é entrada e saída (sem as vistorias); `ate` é exclusivo. */
+export function filtroHistorico({ tipo, desde, ate, termo, materialId, pessoaId, frotaId } = {}) {
   let q = "";
   if (tipo === "saida" || tipo === "entrada" || tipo === "ajuste") q += `&tipo=eq.${tipo}`;
+  else if (tipo === "movimento") q += "&tipo=in.(entrada,saida)";
   if (desde) q += `&registrado_em=gte.${encodeURIComponent(desde)}`;
+  if (ate) q += `&registrado_em=lt.${encodeURIComponent(ate)}`;
   if (materialId) q += `&material_id=eq.${Number(materialId)}`;
   if (frotaId) q += `&frota_id=eq.${Number(frotaId)}`;
   if (pessoaId) {
@@ -377,7 +381,7 @@ export function filtroHistorico({ tipo, desde, termo, materialId, pessoaId, frot
     const t = termoSeguro(termo);
     if (t) {
       const v = encodeURIComponent(`"*${t}*"`);
-      const cols = ["material", "referencia", "codigo", "frota", "retirante", "responsavel", "destino", "documento", "entregue_por"];
+      const cols = ["material", "referencia", "codigo", "frota", "retirante", "responsavel", "acompanhou", "destino", "documento", "entregue_por"];
       q += `&or=(${cols.map((c) => `${c}.ilike.${v}`).join(",")})`;
     }
   }
@@ -391,6 +395,31 @@ export function diferencaDaVistoria(m) {
   return `${d > 0 ? "+" : "−"}${formatarQtd(Math.abs(d))} ${m.unidade}`;
 }
 
+/** Quem acompanhou a saída: desde 07/12/2026 a conta que registrou (a vista
+ *  já devolve em `acompanhou`); nas de antes, a pessoa escolhida. */
+export function quemAcompanhou(m) {
+  return m.acompanhou || m.responsavel || m.registrado_por_nome || "—";
+}
+
+/** A assinatura de quem retirou, buscada só quando se abre: ela não vem na
+ *  lista (é o traço inteiro), e saída de antes de 07/12/2026 não tem. */
+export function blocoDaAssinatura(m) {
+  const lugar = el("div", { class: "assinatura-lugar" });
+  const bloco = el("figure", { class: "assinatura-ficha" },
+    el("figcaption", {}, `Assinatura de quem retirou${m.retirante ? ` (${m.retirante})` : ""}`), lugar);
+  if (!m.assinada) {
+    lugar.append(el("span", { class: "sem-assinatura" }, "Sem assinatura: saída registrada antes de 07/12/2026."));
+    return bloco;
+  }
+  lugar.append(el("span", { class: "sem-assinatura" }, "Carregando a assinatura…"));
+  supa.ler(`movimentacoes?select=assinatura&id=eq.${Number(m.id)}`).then((l) => {
+    lugar.replaceChildren(svgDaAssinatura(l[0] && l[0].assinatura, `Assinatura de ${m.retirante || "quem retirou"}`));
+  }).catch(() => {
+    lugar.replaceChildren(el("span", { class: "sem-assinatura" }, "Sem conexão para abrir a assinatura."));
+  });
+  return bloco;
+}
+
 export function cartaoMovimento(m, aoAbrir) {
   const saida = m.tipo === "saida";
   const ajuste = m.tipo === "ajuste";
@@ -402,7 +431,7 @@ export function cartaoMovimento(m, aoAbrir) {
       : `Recebeu: ${m.responsavel}${m.entregue_por ? " · de " + m.entregue_por : ""}`;
   const rodape = ajuste
     ? `${quando(m.registrado_em)} · por ${m.registrado_por_nome || "—"}`
-    : saida ? `${quando(m.registrado_em)} · acompanhou ${m.responsavel}` : quando(m.registrado_em);
+    : saida ? `${quando(m.registrado_em)} · acompanhou ${quemAcompanhou(m)}` : quando(m.registrado_em);
   return el("button", {
     type: "button", class: `mov ${m.tipo}${m.cancelada_em ? " cancelada" : ""}`, onclick: () => aoAbrir(m),
   },
@@ -469,7 +498,7 @@ export function abrirMovimento(m, aoMudar) {
       ["Quantidade", `${formatarQtd(m.quantidade)} ${m.unidade}`],
       saida ? ["Retirou", `${m.retirante}${m.retirante_matricula ? ` (mat. ${m.retirante_matricula})` : ""}`] : null,
       m.frota ? ["Frota", [m.frota, m.frota_descricao].filter(Boolean).join(" · ")] : null,
-      [saida ? "Acompanhou" : "Recebeu", m.responsavel],
+      saida ? ["Acompanhou", quemAcompanhou(m)] : ["Recebeu", m.responsavel],
       m.entregue_por ? ["Entregue por", m.entregue_por] : null,
       m.documento ? ["Documento", m.documento] : null,
       m.destino ? [m.frota ? "Local" : "Destino", m.destino] : null,
@@ -534,9 +563,47 @@ export function abrirMovimento(m, aoMudar) {
       m.cancelada_em ? el("p", { class: "faixa-cancelada" }, "Este registro foi cancelado e não conta no saldo.") : null,
       ligacao,
       el("dl", { class: "ficha" }, ...linhas.filter(Boolean).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
+      saida ? blocoDaAssinatura(m) : null,
       cancelar || apagar ? el("div", { class: "acoes" }, cancelar, apagar) : null,
     ];
   }, { larga: true });
+}
+
+/** Toda a vista `historico` com esses filtros, de mil em mil (o máximo que o
+ *  Supabase entrega por pedido), da mais antiga para a mais nova se `antigas`.
+ *  Para em `maximo` linhas (devolve uma a mais, para saber que passou). */
+export async function lerHistorico(filtros, { antigas = false, maximo = 100000 } = {}) {
+  const linhas = [];
+  let ultimo = null;
+  for (let i = 0; i < 200; i++) {
+    const ordem = antigas ? "id.asc" : "id.desc";
+    const corte = ultimo == null ? "" : `&id=${antigas ? "gt" : "lt"}.${ultimo}`;
+    const pg = await supa.ler(`historico?select=*&order=${ordem}&limit=1000${filtros}${corte}`);
+    linhas.push(...pg);
+    if (pg.length < 1000 || linhas.length > maximo) break;
+    ultimo = pg[pg.length - 1].id;
+  }
+  return linhas.slice(0, maximo + 1);
+}
+
+/** A planilha (CSV que o Excel abre) das linhas da vista `historico`. */
+export function csvDoHistorico(linhas) {
+  return paraCSV(
+    ["Data", "Tipo", "Material", "Referência do fabricante", "Código Protheus", "Quantidade", "Unidade",
+      "Retirou", "Matrícula", "Frota", "Frota (descrição)", "Outro local / complemento",
+      "Acompanhou / Recebeu", "Entregue por", "Documento", "Observação",
+      "Registrado por", "Situação", "Motivo do cancelamento", "Foto (arquivo)",
+      "Vistoria: contado", "Vistoria: o sistema tinha", "Assinatura de quem retirou"],
+    linhas.map((m) => [
+      dataHora(m.registrado_em), { saida: "Saída", entrada: "Entrada", ajuste: "Vistoria" }[m.tipo] || m.tipo,
+      m.material, m.referencia, m.codigo,
+      formatarQtd(m.quantidade), m.unidade, m.retirante, m.retirante_matricula, m.frota, m.frota_descricao,
+      m.destino, m.tipo === "saida" ? quemAcompanhou(m) : m.responsavel, m.entregue_por, m.documento, m.obs, m.registrado_por_nome,
+      m.cancelada_em ? `Cancelada em ${dataHora(m.cancelada_em)} por ${m.cancelada_por_nome || "—"}` : "Válida",
+      m.motivo_cancelamento, m.foto,
+      m.tipo === "ajuste" ? formatarQtd(m.contado) : "", m.tipo === "ajuste" ? formatarQtd(m.saldo_antes) : "",
+      m.tipo !== "saida" ? "" : m.assinada ? "Assinada" : "Sem assinatura (antes de 07/12/2026)",
+    ]));
 }
 
 /** Lista paginada da vista `historico`, mais nova primeiro. */

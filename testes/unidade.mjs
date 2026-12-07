@@ -7,7 +7,9 @@ import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as T from "../js/texto.js";
-import { filtroHistorico } from "../js/telas/comum.js";
+import { filtroHistorico, quemAcompanhou } from "../js/telas/comum.js";
+import * as A from "../js/assinatura.js";
+import { resumoDoRelatorio, periodoDoAtalho, MAXIMO_DO_RELATORIO } from "../js/telas/relatorio.js";
 import * as QR from "../js/qr.js";
 import { lerQR } from "./ler_qr.mjs";
 import * as FN from "../supabase/functions/acessos/logica.js";
@@ -212,13 +214,20 @@ function adminFalso() {
           }
           const id = crypto.randomUUID();
           contas.set(id, { email, password, email_confirm });
-          perfis.set(id, { id, nome: user_metadata.nome, papel: "pendente" });
+          perfis.set(id, { id, email, nome: user_metadata.nome, papel: "pendente" });
           return { data: { user: { id } }, error: null };
         },
-        async updateUserById(id, { password }) {
+        async updateUserById(id, { password, email, email_confirm }) {
           const c = contas.get(id);
           if (!c) return { data: null, error: { message: "User not found" } };
-          c.password = password;
+          if (email !== undefined) {
+            if ([...contas.entries()].some(([k, x]) => k !== id && x.email === email)) {
+              return { data: null, error: { status: 422, code: "email_exists", message: "A user with this email address has already been registered" } };
+            }
+            c.email = email;
+            c.email_confirm = email_confirm;
+          }
+          if (password !== undefined) c.password = password;
           return { data: {}, error: null };
         },
       },
@@ -226,7 +235,7 @@ function adminFalso() {
     from() {
       return {
         update: (campos) => ({ eq: async (_c, id) => { if (perfis.has(id)) Object.assign(perfis.get(id), campos); return { error: null }; } }),
-        select: () => ({ eq: (_c, id) => ({ maybeSingle: async () => ({ data: perfis.has(id) ? { id } : null, error: null }) }) }),
+        select: () => ({ eq: (_c, id) => ({ maybeSingle: async () => ({ data: perfis.has(id) ? { id, email: perfis.get(id).email } : null, error: null }) }) }),
       };
     },
   };
@@ -239,7 +248,7 @@ teste("função acessos: cria a conta já com o acesso, e recusa o que não serv
   const conta = a.contas.get(ok.corpo.id);
   assert.equal(conta.email, "karla@exemplo-teste.com.br");
   assert.equal(conta.email_confirm, true, "a conta já nasce confirmada");
-  assert.deepEqual(a.perfis.get(ok.corpo.id), { id: ok.corpo.id, nome: "Karla Teste", papel: "operador" });
+  assert.deepEqual(a.perfis.get(ok.corpo.id), { id: ok.corpo.id, email: "karla@exemplo-teste.com.br", nome: "Karla Teste", papel: "operador" });
   assert.equal((await FN.tratar({ acao: "criar", email: "karla@exemplo-teste.com.br", nome: "Outra", senha: "Abcd12345", papel: "consulta" }, a)).status, 409);
   for (const [pedido, msg] of [
     [{ email: "sem-arroba", nome: "Fulano", senha: "Abcd12345", papel: "consulta" }, /e-mail/],
@@ -308,6 +317,125 @@ teste("senha provisória gerada sempre passa na regra (a mesma no site e na fun�
     assert.ok(!/[ilo]/i.test(s.slice(1, 5)), s);
   }
   for (const s of ["", "Ab1", "abcdefgh", "12345678", "a".repeat(80) + "1", "Abcd1234"]) assert.equal(T.senhaFraca(s), FN.senhaFraca(s), s);
+});
+
+teste("função acessos: o administrador troca o e-mail de entrar", async () => {
+  const a = adminFalso();
+  const { corpo: c1 } = await FN.tratar({ acao: "criar", email: "eva@oficina-teste", nome: "Eva", senha: "Abcd12345", papel: "operador" }, a);
+  await FN.tratar({ acao: "criar", email: "rui@oficina-teste", nome: "Rui", senha: "Abcd12345", papel: "operador" }, a);
+  const ok = await FN.tratar({ acao: "email", id: c1.id, email: " Eva.Nova@Oficina-Teste " }, a);
+  assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
+  assert.equal(a.contas.get(c1.id).email, "eva.nova@oficina-teste");
+  assert.equal(a.contas.get(c1.id).email_confirm, true, "o e-mail novo já vale, sem esperar confirmação");
+  assert.equal(a.perfis.get(c1.id).email, "eva.nova@oficina-teste", "a lista de contas mostra o e-mail novo");
+  assert.equal(a.contas.get(c1.id).password, "Abcd12345", "a senha não muda");
+  for (const [pedido, status, msg] of [
+    [{ id: c1.id, email: "rui@oficina-teste" }, 409, /outra conta/],
+    [{ id: c1.id, email: "eva.nova@oficina-teste" }, 400, /já é o e-mail/],
+    [{ id: c1.id, email: "sem arroba" }, 400, /e-mail/],
+    [{ id: "nao-e-uuid", email: "x@oficina-teste" }, 400, /Conta inválida/],
+    [{ id: crypto.randomUUID(), email: "x@oficina-teste" }, 404, /não encontrada/],
+  ]) {
+    const r = await FN.tratar({ acao: "email", ...pedido }, a);
+    assert.equal(r.status, status, JSON.stringify(pedido));
+    assert.match(r.corpo.erro, msg);
+  }
+  assert.equal(a.contas.get(c1.id).email, "eva.nova@oficina-teste", "as recusas não mexeram em nada");
+  const falha = { ...a, auth: { admin: { updateUserById: async () => ({ data: null, error: { status: 500, message: "Database error" } }) } } };
+  const r = await FN.tratar({ acao: "email", id: c1.id, email: "eva3@oficina-teste" }, falha);
+  assert.equal(r.status, 502);
+  assert.match(r.corpo.erro, /não trocou/);
+});
+
+// ── a assinatura de quem retira ──
+teste("assinatura: o padrão do site é o mesmo do banco (e do Supabase de mentira)", () => {
+  const sql = readFileSync(join(RAIZ, "sql/01_esquema.sql"), "utf8");
+  const m = sql.match(/assinatura ~ '([^']+)'/);
+  assert.ok(m, "o padrão da assinatura sumiu do sql/01_esquema.sql");
+  assert.equal(m[1], A.ASSINATURA_PADRAO);
+  assert.ok(sql.includes(`char_length(assinatura) between 12 and ${A.MAXIMO}`), "o tamanho máximo bate com o do banco");
+  const falso = readFileSync(join(RAIZ, "testes/supabase_falso.mjs"), "utf8");
+  assert.ok(falso.includes(`const RE_ASSINATURA = /${A.ASSINATURA_PADRAO.replace(/\//g, "\\/")}/;`), "o padrão do falso é outro");
+});
+
+teste("assinatura: os traços viram o caminho curto, e o caminho vira os traços de volta", () => {
+  const tracos = [[[10.4, 20.6], [12, 20.6], [12.2, 20.9], [30, 40]], [[100, 100]], [[-5, 400], [700, -2]]];
+  const c = A.caminhoDosTracos(tracos);
+  assert.equal(c, "M10 21l2 0 18 19M100 100l0 0M0 300l600 -300");
+  assert.ok(A.assinaturaValida(c));
+  assert.deepEqual(A.tracosDoCaminho(c), [[[10, 21], [12, 21], [30, 40]], [[100, 100]], [[0, 300], [600, 0]]]);
+  assert.equal(A.caminhoDosTracos([]), "");
+  for (const ruim of ["", "M1 1", "M1 1l", "M1 1l1", "M1 1l1 1 1", "m1 1l1 1", "M1 1l1 1;", "M1000 1l1 1", "M1 1l1 1\nM2 2l0 0",
+    "<script>", "M1 1l1 1 " + "1 1 ".repeat(10), null, 42]) {
+    assert.ok(!A.assinaturaValida(ruim), String(ruim).slice(0, 30));
+  }
+});
+
+teste("assinatura: rabisco curto não vale; assinatura comprida demais é reduzida até caber no banco", () => {
+  assert.ok(A.tinta([[[0, 0], [3, 4]]]) === 5);
+  assert.ok(A.tinta([[[0, 0], [20, 0]], [[50, 50]]]) < A.MINIMO_DE_TINTA);
+  // um zigue-zague de 9000 pontos: passa de 40 mil caracteres e precisa caber
+  const longo = [Array.from({ length: 9000 }, (_, i) => [(i * 7) % 600, i % 2 ? 250 : 20])];
+  assert.ok(A.caminhoDosTracos(longo).length > A.MAXIMO);
+  const c = A.caminhoQueCabe(longo);
+  assert.ok(c.length <= A.MAXIMO && A.assinaturaValida(c), String(c.length));
+  assert.equal(A.tracosDoCaminho(c)[0][0].join(), "0,20", "começa no mesmo ponto");
+});
+
+teste("assinatura: a caixa em volta do traço tem folga e a proporção de uma assinatura", () => {
+  assert.equal(A.caixaDosTracos([[[100, 100], [300, 150]]]), "90 90 220 70");
+  const [, , w, h] = A.caixaDosTracos([[[100, 100], [110, 200]]]).split(" ").map(Number);
+  assert.ok(w >= 2 * h, `${w} × ${h}`);
+  assert.equal(A.caixaDosTracos([]), `0 0 ${A.LARGURA} ${A.ALTURA}`);
+});
+
+// ── o relatório ──
+teste("relatório: contas por material, sem as canceladas", () => {
+  const l = [
+    { id: 1, tipo: "entrada", material_id: 1, material: "Óleo 15W40", unidade: "L", quantidade: 20 },
+    { id: 2, tipo: "saida", material_id: 1, material: "Óleo 15W40", unidade: "L", quantidade: 0.1, assinada: true },
+    { id: 3, tipo: "saida", material_id: 1, material: "Óleo 15W40", unidade: "L", quantidade: 0.2, assinada: false },
+    { id: 4, tipo: "saida", material_id: 2, material: "Abraçadeira", unidade: "UN", quantidade: 5, assinada: true, cancelada_em: "2026-12-02T10:00:00Z" },
+    { id: 5, tipo: "ajuste", material_id: 2, material: "Abraçadeira", unidade: "UN", quantidade: -3 },
+    { id: 6, tipo: "ajuste", material_id: 2, material: "Abraçadeira", unidade: "UN", quantidade: 1 },
+  ];
+  const r = resumoDoRelatorio(l);
+  assert.deepEqual(r.total, { saidas: 2, entradas: 1, vistorias: 2, canceladas: 1, assinadas: 1, semAssinatura: 1 });
+  assert.deepEqual(r.materiais.map((m) => [m.material, m.entrou, m.saiu, m.acerto]), [
+    ["Abraçadeira", 0, 0, -2],
+    ["Óleo 15W40", 20, 0.3, 0],
+  ]);
+  assert.deepEqual(resumoDoRelatorio([]).materiais, []);
+  assert.ok(MAXIMO_DO_RELATORIO >= 1000);
+});
+
+teste("relatório: o período dos campos de data e os atalhos", () => {
+  const p = T.periodoDosCampos("2026-12-01", "2026-12-07");
+  assert.equal(new Date(p.desde).getTime(), new Date(2026, 11, 1).getTime());
+  assert.equal(new Date(p.ate).getTime(), new Date(2026, 11, 8).getTime(), "o último dia entra inteiro");
+  assert.ok(T.periodoDosCampos("2026-12-07", "2026-12-07"));
+  for (const [a, b] of [["2026-12-08", "2026-12-07"], ["", "2026-12-07"], ["2026-02-30", "2026-03-01"], ["07/12/2026", "2026-12-08"]]) {
+    assert.equal(T.periodoDosCampos(a, b), null, `${a} a ${b}`);
+  }
+  assert.equal(T.dataDoCampo("2026-12-07"), "07/12/2026");
+  assert.equal(T.dataDoCampo("lixo"), "");
+  assert.equal(T.diaDoCampo(new Date(2026, 0, 5)), "2026-01-05");
+  const hoje = new Date(2026, 0, 15, 9, 30);
+  assert.deepEqual(periodoDoAtalho("hoje", hoje), ["2026-01-15", "2026-01-15"]);
+  assert.deepEqual(periodoDoAtalho("7dias", hoje), ["2026-01-09", "2026-01-15"]);
+  assert.deepEqual(periodoDoAtalho("mes", hoje), ["2026-01-01", "2026-01-15"]);
+  assert.deepEqual(periodoDoAtalho("mespassado", hoje), ["2025-12-01", "2025-12-31"], "janeiro: o mês passado é dezembro do ano anterior");
+  assert.deepEqual(periodoDoAtalho("mespassado", new Date(2026, 2, 31)), ["2026-02-01", "2026-02-28"]);
+  assert.equal(periodoDoAtalho("qualquer", hoje), null);
+});
+
+teste("filtroHistorico: entradas e saídas sem vistoria, até uma data, e busca por quem acompanhou", () => {
+  assert.equal(filtroHistorico({ tipo: "movimento" }), "&tipo=in.(entrada,saida)");
+  assert.equal(filtroHistorico({ ate: "2026-12-08T03:00:00.000Z" }), "&registrado_em=lt.2026-12-08T03%3A00%3A00.000Z");
+  assert.ok(decodeURIComponent(filtroHistorico({ termo: "ana" })).includes('acompanhou.ilike."*ana*"'));
+  assert.equal(quemAcompanhou({ acompanhou: "Conta Teste", responsavel: null }), "Conta Teste");
+  assert.equal(quemAcompanhou({ acompanhou: null, responsavel: "Pessoa Antiga" }), "Pessoa Antiga");
+  assert.equal(quemAcompanhou({}), "—");
 });
 
 // ── o service worker guarda todos os arquivos do site ──

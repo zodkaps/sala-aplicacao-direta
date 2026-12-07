@@ -75,6 +75,36 @@ export function dataHora(iso) {
     `${doisDigitos(d.getHours())}:${doisDigitos(d.getMinutes())}`;
 }
 
+/** O valor de um campo de data ("2026-12-07") do dia de `d`, na hora local. */
+export function diaDoCampo(d = new Date()) {
+  return `${d.getFullYear()}-${doisDigitos(d.getMonth() + 1)}-${doisDigitos(d.getDate())}`;
+}
+
+function lerDiaDoCampo(t) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(t ?? ""));
+  if (!m) return null;
+  const [a, me, di] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const d = new Date(a, me - 1, di);
+  return d.getFullYear() === a && d.getMonth() === me - 1 && d.getDate() === di ? d : null;
+}
+
+/** "07/12/2026" a partir do valor do campo de data ("" se não for data). */
+export function dataDoCampo(t) {
+  const d = lerDiaDoCampo(t);
+  return d ? `${doisDigitos(d.getDate())}/${doisDigitos(d.getMonth() + 1)}/${d.getFullYear()}` : "";
+}
+
+/** O período de dois campos de data, com o último dia inteiro: o começo do
+ *  primeiro dia e o começo do dia seguinte ao último (hora local, em ISO).
+ *  null se faltar data ou se o começo vier depois do fim. */
+export function periodoDosCampos(de, ate) {
+  const a = lerDiaDoCampo(de), b = lerDiaDoCampo(ate);
+  if (!a || !b || a > b) return null;
+  const fim = new Date(b);
+  fim.setDate(fim.getDate() + 1);
+  return { desde: a.toISOString(), ate: fim.toISOString() };
+}
+
 /** Meia-noite (hora local) de `dias` dias atrás, em ISO. 0 = hoje. */
 export function inicioDoDia(dias = 0, agora = new Date()) {
   const d = new Date(agora);

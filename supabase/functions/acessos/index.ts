@@ -1,5 +1,5 @@
-// Função do Supabase `acessos`: o administrador cria contas e dá senha
-// provisória, pelo site (menu → Acessos). A chave de administrador do Supabase
+// Função do Supabase `acessos`: o administrador cria contas, dá senha
+// provisória e troca o e-mail de entrar, pelo site (menu → Acessos). A chave de administrador do Supabase
 // só existe aqui, no servidor — nunca no site nem no repositório.
 //
 // A função confere sozinha quem chama (por isso sobe com verify_jwt = false):
@@ -60,7 +60,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: perfil } = await admin.from("perfis").select("papel").eq("id", quem.user.id).maybeSingle();
   if (perfil?.papel !== "admin") {
-    return responder({ erro: "Só o administrador cria acessos e troca senhas." }, 403, origem);
+    return responder({ erro: "Só o administrador cuida dos acessos." }, 403, origem);
   }
 
   let pedido: unknown;

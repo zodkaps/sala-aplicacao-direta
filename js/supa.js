@@ -117,6 +117,9 @@ export function traduzir(mensagem, codigo = "") {
   }
   if (s.includes("mime type") || s.includes("invalid_mime_type")) return "A foto precisa estar em JPEG.";
   if (s.includes("maximum allowed size") || s.includes("payload too large")) return "A foto ficou grande demais.";
+  if (s.includes("assinatura_formato")) {
+    return "A assinatura não chegou inteira. Toque em Limpar, assine de novo e registre.";
+  }
   if (c === "23514" || s.includes("violates check constraint")) {
     return "Algum campo ficou fora do permitido (vazio ou comprido demais).";
   }

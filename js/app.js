@@ -17,12 +17,14 @@ import { telaConta } from "./telas/conta.js";
 import { telaFrotas, telaFrota } from "./telas/frotas.js";
 import { telaVistoria } from "./telas/vistoria.js";
 import { telaEtiquetas } from "./telas/etiquetas.js";
+import { telaRelatorio } from "./telas/relatorio.js";
 
 const ROTAS = [
   [/^$/, "Início", telaInicio],
   [/^saida$/, "Saída", (r, c) => telaRegistrar(r, "saida", c)],
   [/^entrada$/, "Entrada", (r, c) => telaRegistrar(r, "entrada", c)],
   [/^historico$/, "Histórico", telaHistorico],
+  [/^relatorio$/, "Relatório", telaRelatorio],
   [/^estoque$/, "Estoque", telaEstoque],
   [/^material\/(\d+)$/, "Material", telaMaterial],
   [/^pessoas$/, "Pessoas", telaPessoas],
@@ -43,6 +45,7 @@ const MENU = [
     ["saida", "Saída", "saida", () => D.podeRegistrar(), true],
     ["entrada", "Entrada", "entrada", () => D.podeRegistrar(), true],
     ["historico", "Histórico", "historico", () => true, true],
+    ["relatorio", "Relatório", "relatorio", () => true, false],
   ]],
   ["Estoque", [
     ["estoque", "Estoque", "estoque", () => true, true],

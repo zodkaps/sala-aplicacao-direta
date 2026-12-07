@@ -1,9 +1,10 @@
 -- Sala de Aplicação Direta — o banco
 -- ==================================
 -- Controle de entrada e saída de material da sala de aplicação direta da
--- manutenção: cada movimentação tem foto, quem retirou (ou recebeu) e quem
--- acompanhou. Rode inteiro no SQL Editor de um projeto Supabase novo. Pode rodar
--- de novo: as tabelas só nascem se não existirem, e as regras são refeitas.
+-- manutenção: cada movimentação tem foto e quem retirou (ou recebeu); na saída,
+-- quem retira assina na tela e quem acompanha é a conta que registra. Rode
+-- inteiro no SQL Editor de um projeto Supabase novo. Pode rodar de novo: as
+-- tabelas só nascem se não existirem, e as regras são refeitas.
 --
 -- Como a parede funciona: a chave do site é pública (fica no navegador), então
 -- quem protege os dados é o Postgres. Toda tabela tem RLS; o que não tem
@@ -82,6 +83,21 @@ drop trigger if exists ao_criar_usuario on auth.users;
 create trigger ao_criar_usuario after insert on auth.users
   for each row execute function privado.novo_usuario();
 
+-- O e-mail trocado (pelo administrador, no site, ou no painel do Supabase)
+-- acompanha no perfil, que é de onde a lista de acessos lê.
+create or replace function privado.email_mudou() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.perfis set email = coalesce(new.email, '') where id = new.id;
+  return new;
+end $$;
+revoke all on function privado.email_mudou() from public;
+
+drop trigger if exists ao_mudar_email on auth.users;
+create trigger ao_mudar_email after update of email on auth.users
+  for each row when (old.email is distinct from new.email)
+  execute function privado.email_mudou();
+
 -- ── pessoas: quem retira, recebe ou acompanha (não precisa ter conta) ──────
 create table if not exists public.pessoas (
   id         bigint generated always as identity primary key,
@@ -154,7 +170,9 @@ create trigger normalizar_frota before insert or update on public.frotas
 
 -- ── movimentações ──────────────────────────────────────────────────────────
 -- Entrada: quem recebeu (responsavel_id) e, se quiser, quem entregou e a nota.
--- Saída: quem retirou (retirante_id) e quem acompanhou (responsavel_id).
+-- Saída: quem retirou (retirante_id) e a assinatura dele; quem acompanhou é a
+-- conta que registrou (registrado_por). As saídas de antes de 07/12/2026 têm a
+-- pessoa que acompanhou em responsavel_id.
 -- A foto é o caminho no bucket `fotos`; a miniatura mora ao lado, com "-p".
 create table if not exists public.movimentacoes (
   id             bigint generated always as identity primary key,
@@ -207,9 +225,6 @@ do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'mov_foto_obrigatoria') then
     alter table public.movimentacoes add constraint mov_foto_obrigatoria check (tipo = 'ajuste' or foto is not null);
   end if;
-  if not exists (select 1 from pg_constraint where conname = 'mov_responsavel_obrigatorio') then
-    alter table public.movimentacoes add constraint mov_responsavel_obrigatorio check (tipo = 'ajuste' or responsavel_id is not null);
-  end if;
   if not exists (select 1 from pg_constraint where conname = 'ajuste_completo') then
     alter table public.movimentacoes add constraint ajuste_completo
       check ((tipo = 'ajuste') = (contado is not null and saldo_antes is not null));
@@ -219,6 +234,24 @@ do $$ begin
       check (tipo <> 'ajuste' or (retirante_id is null and frota_id is null and foto is null));
   end if;
 end $$;
+-- A saída contra fraude (07/12/2026): quem acompanha a retirada é sempre a
+-- conta que registra — não se escolhe mais uma pessoa — e quem retira assina com
+-- o dedo na tela. A assinatura é o traço como caminho SVG (só "M x y" e
+-- "l dx dy …", números inteiros, num quadro de 600 × 300), gravada com a saída e
+-- sem como trocar depois. O mesmo padrão está em js/assinatura.js.
+alter table public.movimentacoes add column if not exists assinatura text;
+alter table public.movimentacoes drop constraint if exists assinatura_formato;
+alter table public.movimentacoes add constraint assinatura_formato check (
+  assinatura is null or (char_length(assinatura) between 12 and 40000 and
+  assinatura ~ '^(M[0-9]{1,3} [0-9]{1,3}(l-?[0-9]{1,3} -?[0-9]{1,3}( -?[0-9]{1,3} -?[0-9]{1,3})*)?)+$'));
+alter table public.movimentacoes drop constraint if exists assinatura_so_na_saida;
+alter table public.movimentacoes add constraint assinatura_so_na_saida check (tipo = 'saida' or assinatura is null);
+-- Quem recebeu é obrigatório na entrada. Na saída nova ele fica vazio (a conta
+-- é quem acompanha); as saídas de antes guardam a pessoa que escolheram.
+alter table public.movimentacoes drop constraint if exists mov_responsavel_obrigatorio;
+alter table public.movimentacoes add constraint mov_responsavel_obrigatorio
+  check (tipo <> 'entrada' or responsavel_id is not null);
+
 create index if not exists mov_quando on public.movimentacoes (registrado_em desc);
 create index if not exists mov_material on public.movimentacoes (material_id, registrado_em desc);
 create index if not exists mov_retirante on public.movimentacoes (retirante_id);
@@ -227,8 +260,9 @@ create index if not exists mov_registrado_por on public.movimentacoes (registrad
 create index if not exists mov_cancelada_por on public.movimentacoes (cancelada_por);
 alter table public.movimentacoes enable row level security;
 
--- O que o navegador não decide: quem registrou, quando, que a foto chegou e,
--- na vistoria, quanto o sistema tinha (lido aqui, com trava por material).
+-- O que o navegador não decide: quem registrou (e, na saída, quem acompanhou:
+-- é a mesma conta), quando, que a foto chegou, que quem retirou assinou e, na
+-- vistoria, quanto o sistema tinha (lido aqui, com trava por material).
 create or replace function privado.antes_de_registrar() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -276,14 +310,27 @@ begin
     new.entregue_por := null;
     new.documento := null;
     new.destino := null;
+    new.assinatura := null;
     return new;
   end if;
 
   new.contado := null;
   new.saldo_antes := null;
-  if new.responsavel_id is null or
-     not exists (select 1 from public.pessoas p where p.id = new.responsavel_id and p.ativo) then
-    raise exception 'A pessoa que acompanhou (ou recebeu) está desativada no cadastro.' using errcode = 'P0001';
+  if new.tipo = 'saida' then
+    -- Quem acompanha é a conta que registra: pessoa escolhida não entra.
+    new.responsavel_id := null;
+    if new.assinatura is null then
+      raise exception 'Falta a assinatura de quem retirou. Se o site não pediu a assinatura, feche e abra o site para atualizar.'
+        using errcode = 'P0001';
+    end if;
+  else
+    new.assinatura := null;
+    if new.responsavel_id is null then
+      raise exception 'Falta quem recebeu o material.' using errcode = 'P0001';
+    end if;
+    if not exists (select 1 from public.pessoas p where p.id = new.responsavel_id and p.ativo) then
+      raise exception 'A pessoa que recebeu está desativada no cadastro.' using errcode = 'P0001';
+    end if;
   end if;
   if new.retirante_id is not null and
      not exists (select 1 from public.pessoas p where p.id = new.retirante_id and p.ativo) then
@@ -340,7 +387,12 @@ select mv.id, mv.tipo, mv.quantidade, mv.foto, mv.registrado_em,
        mv.registrado_por, privado.nome_do_perfil(mv.registrado_por) as registrado_por_nome,
        mv.cancelada_em, privado.nome_do_perfil(mv.cancelada_por) as cancelada_por_nome, mv.motivo_cancelamento,
        m.referencia, mv.frota_id, f.numero as frota, f.descricao as frota_descricao,
-       mv.saldo_antes, mv.contado, m.foto as material_foto
+       mv.saldo_antes, mv.contado, m.foto as material_foto,
+       -- quem acompanhou a saída: desde 07/12/2026, a conta que registrou; nas
+       -- de antes, a pessoa que foi escolhida
+       case when mv.tipo = 'saida'
+            then coalesce(a.nome, privado.nome_do_perfil(mv.registrado_por)) end as acompanhou,
+       (mv.assinatura is not null) as assinada
   from public.movimentacoes mv
   join public.materiais m on m.id = mv.material_id
   left join public.pessoas a on a.id = mv.responsavel_id
@@ -363,7 +415,7 @@ grant update (codigo, referencia, descricao, unidade, minimo, local, ativo, foto
 grant insert (numero, descricao, placa) on public.frotas to authenticated;
 grant update (numero, descricao, placa, ativo) on public.frotas to authenticated;
 grant insert (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, frota_id,
-  entregue_por, documento, destino, obs, contado) on public.movimentacoes to authenticated;
+  entregue_por, documento, destino, obs, contado, assinatura) on public.movimentacoes to authenticated;
 -- Apagar cadastro: só o administrador (política abaixo), e só o que não tem
 -- movimentação (a chave estrangeira recusa). Movimentação se apaga pela função.
 grant delete on public.materiais, public.pessoas, public.frotas to authenticated;

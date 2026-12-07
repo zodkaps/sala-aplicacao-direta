@@ -1,4 +1,4 @@
-// A lógica da função `acessos` (criar conta e trocar senha), separada da
+// A lógica da função `acessos` (criar conta, trocar senha e trocar e-mail), separada da
 // entrada do servidor para poder ser testada fora dele (testes/unidade.mjs):
 // recebe o cliente de administrador do Supabase como parâmetro.
 //
@@ -79,6 +79,35 @@ export async function tratar(pedido, admin) {
     const { error } = await admin.auth.admin.updateUserById(id, { password: senha });
     if (error) return falha(502, "O Supabase não trocou a senha. Tente de novo em instantes.");
     return { status: 200, corpo: { ok: true } };
+  }
+
+  // Trocar o e-mail de entrar (07/12/2026). Já confirmado, sem mandar e-mail:
+  // o site não manda e-mail, e quem troca é o administrador. O gatilho do banco
+  // (ao_mudar_email) leva o e-mail novo à lista de contas; aqui se grava também,
+  // para a resposta já sair com a lista certa.
+  if (acao === "email") {
+    const id = String(pedido.id ?? "").toLowerCase();
+    const email = String(pedido.email ?? "").trim().toLowerCase();
+    if (!UUID.test(id)) return falha(400, "Conta inválida.");
+    if (!emailValido(email)) return falha(400, "Esse e-mail não parece válido.");
+    const { data: perfil } = await admin.from("perfis").select("id, email").eq("id", id).maybeSingle();
+    if (!perfil) return falha(404, "Conta não encontrada.");
+    if (String(perfil.email || "").toLowerCase() === email) return falha(400, "Esse já é o e-mail dessa conta.");
+    const { error } = await admin.auth.admin.updateUserById(id, { email, email_confirm: true });
+    if (error) {
+      const m = String(error.message || "").toLowerCase();
+      const c = String(error.code || "");
+      if (c === "email_exists" || c === "user_already_exists" || m.includes("already") || m.includes("registered")) {
+        return falha(409, "Já existe outra conta com esse e-mail.");
+      }
+      if (c === "validation_failed" || c === "email_address_invalid" || m.includes("email")) {
+        return falha(400, "O Supabase recusou esse e-mail. Confira se está escrito certo (sem acento nem espaço).");
+      }
+      return falha(502, "O Supabase não trocou o e-mail. Tente de novo em instantes.");
+    }
+    const { error: e2 } = await admin.from("perfis").update({ email }).eq("id", id);
+    if (e2) return falha(502, "O e-mail de entrar foi trocado, mas a lista de contas não: toque em Atualizar.");
+    return { status: 200, corpo: { ok: true, email } };
   }
 
   return falha(400, "Pedido desconhecido.");

@@ -2,8 +2,9 @@
 // como tablet, contra o Supabase de mentira (testes/supabase_falso.mjs).
 //   node testes/navegador.mjs [pasta-para-as-fotos-das-telas]
 //
-// Cria conta, libera acesso, registra entrada e saída com foto, confere o
-// saldo, o histórico, a ficha com a foto, o cancelamento, a planilha, os
+// Cria conta, libera acesso, troca e-mail, registra entrada e saída com foto
+// (a saída assinada com o "dedo" — o mouse), confere o saldo, o histórico, a
+// ficha com a foto e a assinatura, o cancelamento, a planilha, o relatório, os
 // acessos de operador e de consulta, e a abertura sem internet.
 
 import { createServer } from "node:http";
@@ -16,6 +17,7 @@ import { createRequire } from "node:module";
 import { criarBanco, criarUsuario, instalar } from "./supabase_falso.mjs";
 import { lerQRdoSVG } from "./ler_qr.mjs";
 import { senhaFraca } from "../js/texto.js";
+import { assinaturaValida } from "../js/assinatura.js";
 
 // `require` acha o Playwright instalado no projeto (npm i -D playwright) ou o global.
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
@@ -54,11 +56,11 @@ async function foto(largura, altura, cor) {
   return { name: "IMG_0001.jpg", mimeType: "image/jpeg", buffer: b };
 }
 
-async function tela(page, nome) {
+async function tela(page, nome, inteira = false) {
   if (!TELAS) return;
   await mkdir(TELAS, { recursive: true });
   await page.evaluate(() => document.querySelectorAll(".aviso").forEach((a) => a.remove()));
-  await page.screenshot({ path: join(TELAS, `${nome}.png`) });
+  await page.screenshot({ path: join(TELAS, `${nome}.png`), fullPage: inteira });
 }
 
 function vigiar(page, erros) {
@@ -110,6 +112,24 @@ async function sairPeloMenu(page) {
   await page.getByRole("button", { name: "Sair", exact: true }).click();
   await page.locator('input[type="email"]').waitFor();
   assert.equal(await page.locator('input[type="email"]').inputValue(), "", "sair apaga o e-mail lembrado");
+}
+
+/** Assina no quadro com o mouse (o mesmo caminho do dedo: pointer events). */
+async function assinar(page, jeito = 0) {
+  const quadro = page.locator(".assinatura-tela");
+  await quadro.scrollIntoViewIfNeeded();
+  const b = await quadro.boundingBox();
+  const pts = [[0.12, 0.62], [0.22, 0.3], [0.3, 0.66], [0.42, 0.28], [0.52, 0.7], [0.66, 0.36], [0.8, 0.6], [0.9, 0.45]];
+  const em = ([x, y]) => [b.x + b.width * x, b.y + b.height * Math.min(0.95, y + jeito * 0.04)];
+  await page.mouse.move(...em(pts[0]));
+  await page.mouse.down();
+  for (const pt of pts.slice(1)) await page.mouse.move(...em(pt), { steps: 8 });
+  await page.mouse.up();
+  // um segundo traço curto (o "pingo")
+  await page.mouse.move(...em([0.6, 0.2]));
+  await page.mouse.down();
+  await page.mouse.move(...em([0.62, 0.22]), { steps: 2 });
+  await page.mouse.up();
 }
 
 async function cadastrarNoSeletor(page, rotulo, termo, preencher) {
@@ -204,6 +224,27 @@ assert.equal(db.usuarios.find((u) => u.id === eva.id).senha, senhaEva);
 await dlgSenha.locator("button.botao", { hasText: "Fechar" }).click();
 passo("conta antiga liberada como consulta e com senha nova dada pelo administrador");
 
+// o administrador troca o e-mail da Eva (o de outra conta é recusado)
+await page.locator(".acesso", { hasText: "Eva Antiga" }).getByRole("button", { name: "Trocar e-mail" }).click();
+const dlgEmail = page.locator("dialog[open]");
+const novoEmail = dlgEmail.getByLabel("E-mail novo");
+assert.equal(await novoEmail.inputValue(), "eva.antiga@exemplo-teste.com.br");
+await novoEmail.fill("bruno.operador@oficina-teste");
+await dlgEmail.getByRole("button", { name: "Trocar o e-mail" }).click();
+await dlgEmail.getByText("Já existe outra conta com esse e-mail.").waitFor();
+await novoEmail.fill("eva.nova@oficina-teste");
+await novoEmail.blur();
+await dlgEmail.getByText(/Sem o final \(\.com\.br/).waitFor();
+await semRolagemLateral(page, "trocar e-mail");
+await tela(page, "02c-trocar-email");
+await dlgEmail.getByRole("button", { name: "Trocar o e-mail" }).click();
+await page.getByText("E-mail trocado: Eva Antiga entra agora com eva.nova@oficina-teste.").waitFor();
+await page.locator(".acesso", { hasText: "Eva Antiga" }).getByText("eva.nova@oficina-teste").waitFor();
+assert.equal(db.usuarios.find((u) => u.id === eva.id).email, "eva.nova@oficina-teste");
+assert.equal(db.perfis.find((p) => p.id === eva.id).email, "eva.nova@oficina-teste");
+assert.equal(db.usuarios.find((u) => u.id === eva.id).senha, senhaEva, "a senha não mudou");
+passo("administrador troca o e-mail de uma conta (sem o final .com.br); o de outra conta é recusado");
+
 // ── frotas: colar a lista do Excel ──
 await page.locator("#bmenu").click();
 await page.getByRole("button", { name: "Frotas" }).click();
@@ -271,11 +312,14 @@ passo("foto reduzida para 1024 × 768");
 await page.getByRole("link", { name: "Voltar ao início" }).click();
 await page.locator(".atalho.saida").click();
 await page.getByRole("heading", { name: "Saída de material" }).waitFor();
-await page.locator(".escolhido", { hasText: "Carlos Almoxarife" }).waitFor(); // lembrado
+assert.equal(await page.getByLabel("Quem acompanhou a retirada").count(), 0, "na saída não se escolhe quem acompanhou");
+await page.locator(".acompanhante", { hasText: "Acompanhou: Ana Admin" }).waitFor();
 await page.getByRole("button", { name: "Registrar saída" }).click();
-await page.locator(".erro-caixa", { hasText: "Falta a foto, o material, quem está retirando e onde vai ser aplicada." }).waitFor();
-assert.equal(await page.locator(".passo.falta").count(), 4);
-passo("saída sem foto/material/retirante é barrada na tela, com o que falta");
+await page.locator(".erro-caixa", {
+  hasText: "Falta a foto, o material, quem está retirando, onde vai ser aplicada e a assinatura de quem retirou.",
+}).waitFor();
+assert.equal(await page.locator(".passo.falta").count(), 5);
+passo("saída sem foto/material/retirante/assinatura é barrada na tela, com o que falta; quem acompanha é a conta");
 
 await page.getByLabel("Tirar foto").setInputFiles(await foto(1200, 1600, "#9a3412"));
 await page.locator(".erro-caixa").waitFor({ state: "hidden" });
@@ -306,19 +350,40 @@ await page.locator(".escolhido", { hasText: "Frota C-101" }).waitFor();
 passo("sair com a saída pela metade pede confirmação e não perde nada");
 
 await page.getByText("Foto enviada ✓").waitFor();
+await page.locator(".assinar-resumo", {
+  hasText: "João Mecânico retira 3 KG de Graxa de lítio EP2 para rolamentos de roda para frota C-101 · Eixo dianteiro. Confira e assine.",
+}).waitFor();
 await semRolagemLateral(page, "saída");
 await tela(page, "04-saida-preenchida");
+// assinou e depois mudou a quantidade: a assinatura sai e se assina de novo
+await assinar(page);
+assert.ok(await page.locator(".assinatura-dica").isHidden(), "a dica some quando se assina");
+await page.getByRole("button", { name: "Aumentar" }).click();
+await page.locator(".assinar-aviso", { hasText: "Mudou o que foi assinado: assine de novo." }).waitFor();
+assert.ok(await page.locator(".assinatura-dica").isVisible(), "o quadro voltou a ficar em branco");
+await page.getByRole("button", { name: "Registrar saída" }).click();
+await page.locator(".erro-caixa", { hasText: "Falta a assinatura de quem retirou." }).waitFor();
+await page.getByRole("button", { name: "Diminuir" }).click();
+await assinar(page);
+await page.locator(".assinar-aviso").waitFor({ state: "hidden" });
+await page.locator(".erro-caixa").waitFor({ state: "hidden" });
+await tela(page, "04a-saida-assinada");
+passo("mudou a quantidade depois de assinar: a assinatura sai e a saída só registra assinada de novo");
 await page.getByRole("button", { name: "Registrar saída" }).click();
 await page.getByRole("heading", { name: "Saída registrada" }).waitFor();
-await page.getByText("Retirou: João Mecânico · Acompanhou: Carlos Almoxarife · Frota C-101").waitFor();
+await page.getByText("Retirou: João Mecânico · Acompanhou: Ana Admin · Frota C-101").waitFor();
 await page.getByText("Saldo agora: 7 KG").waitFor();
+await page.locator(".assinatura-feita svg path").waitFor();
 await tela(page, "05-saida-registrada");
 const sai = db.movimentacoes[1];
 assert.equal(sai.tipo, "saida"); assert.equal(sai.quantidade, 3); assert.equal(sai.destino, "Eixo dianteiro");
 assert.equal(db.frotas.find((f) => f.id === sai.frota_id).numero, "C-101");
 assert.equal(db.pessoas.find((p) => p.id === sai.retirante_id).nome, "João Mecânico");
-assert.equal(db.pessoas.find((p) => p.id === sai.responsavel_id).nome, "Carlos Almoxarife");
-passo("saída com foto, quem retirou e quem acompanhou; saldo 7");
+assert.equal(sai.responsavel_id, null, "a saída não grava acompanhante escolhido: quem acompanha é quem registrou");
+assert.equal(db.perfis.find((p) => p.id === sai.registrado_por).nome, "Ana Admin");
+assert.ok(assinaturaValida(sai.assinatura) && sai.assinatura.split("M").length === 3, sai.assinatura);
+assert.equal(await page.locator(".assinatura-feita svg path").getAttribute("d"), sai.assinatura);
+passo(`saída com foto, quem retirou, acompanhada pela conta e assinada (${sai.assinatura.length} caracteres); saldo 7`);
 
 // saída maior que o saldo pede confirmação
 await page.getByRole("button", { name: "Registrar outra saída" }).click();
@@ -330,6 +395,7 @@ await page.getByLabel("Outro local ou complemento").fill("Oficina");
 await page.getByText("Atenção: o saldo registrado é 7 KG.").waitFor();
 await page.getByLabel("Quem está retirando", { exact: true }).click();
 await page.locator(".opcao", { hasText: "João Mecânico" }).click();
+await assinar(page, 1);
 await page.getByRole("button", { name: "Registrar saída" }).click();
 await page.getByText(/Registrar mesmo assim\? O saldo fica negativo/).waitFor();
 await page.getByRole("button", { name: "Voltar" }).click();
@@ -339,6 +405,8 @@ passo("material achado pela referência digitada sem espaço nem barra; saída m
 // rede cai na hora de gravar: nada se perde, e tentar de novo grava uma vez só
 db.falhar = (r) => r === "POST /rest/v1/movimentacoes";
 await page.locator(".qtd-campo").fill("2");
+await page.locator(".assinar-aviso", { hasText: "assine de novo" }).waitFor();
+await assinar(page, 2);
 await page.getByRole("button", { name: "Registrar saída" }).click();
 await page.locator(".erro-caixa", { hasText: "Nada foi perdido" }).waitFor();
 db.falhar = null;
@@ -376,9 +444,12 @@ await ficha.getByText("João Mecânico (mat. 123)").waitFor();
 await ficha.getByText("C-101 · Scania R450").waitFor();
 await ficha.getByText("SKF LGWA 2/1").waitFor();
 await page.waitForFunction(() => { const i = document.querySelector("dialog[open] .foto-grande"); return i && i.complete && i.naturalWidth === 768; });
+await ficha.locator("dd", { hasText: /^Ana Admin$/ }).waitFor();
+await ficha.locator(".assinatura-ficha svg path").waitFor();
+assert.equal(await ficha.locator(".assinatura-ficha svg path").getAttribute("d"), sai.assinatura);
 await semRolagemLateral(page, "ficha");
 await tela(page, "07-ficha");
-passo("ficha mostra a foto grande e quem retirou");
+passo("ficha mostra a foto grande, quem retirou, quem acompanhou (a conta) e a assinatura");
 await ficha.getByRole("button", { name: "Cancelar este registro" }).click();
 const motivo = page.locator("dialog[open]").last();
 await motivo.locator("textarea").fill("Lançado errado no teste");
@@ -395,7 +466,57 @@ assert.ok(csv.startsWith("﻿Data;Tipo;Material"));
 assert.ok(csv.includes("Graxa de lítio") && csv.includes("Cancelada em") && csv.includes("João Mecânico"));
 assert.ok(csv.includes("Referência do fabricante;Código Protheus") && csv.includes("SKF LGWA 2/1") && csv.includes("000123456") && csv.includes(";C-101;Scania R450;"), "planilha com referência, código e frota");
 assert.equal(csv.trim().split("\r\n").length, 4);
+assert.ok(csv.includes(";Assinatura de quem retirou") && csv.includes(";Assinada"), "planilha diz se a saída foi assinada");
+assert.ok(csv.split("\r\n").some((l) => l.includes("Eixo dianteiro;Ana Admin;")), "planilha: quem acompanhou é a conta");
 passo(`planilha exportada (${baixado.suggestedFilename()})`);
+
+// ── o relatório para conferir ──
+await page.locator("#bmenu").click();
+await page.getByRole("button", { name: "Relatório" }).click();
+const folha = page.locator(".folha-relatorio");
+await folha.getByRole("heading", { name: "Relatório de entradas e saídas" }).waitFor();
+assert.equal(await page.locator(".chip.ativo", { hasText: "Este mês" }).count(), 1, "começa no mês corrente");
+assert.equal(await folha.locator(".tabela-mov tbody tr").count(), 3);
+await folha.locator(".rel-numeros", { hasText: "1 saída (1 assinada)" }).waitFor();
+await folha.locator(".rel-numeros", { hasText: "1 entrada" }).waitFor();
+await folha.locator(".rel-numeros", { hasText: "1 cancelada" }).waitFor();
+const resumoGraxa = folha.locator(".tabela-resumo tr", { hasText: "Graxa de lítio" });
+assert.deepEqual(await resumoGraxa.locator("td.col-num").allInnerTexts(), ["10 KG", "2 KG"], "entrou 10, saiu 2 (a cancelada fica fora)");
+const saidaValida = db.movimentacoes.find((m) => m.tipo === "saida" && !m.cancelada_em);
+await folha.locator(".tabela-mov tr.saida.cancelada").waitFor();
+const assRel = folha.locator(".tabela-mov tr.saida:not(.cancelada) .ass-rel svg path");
+assert.equal(await assRel.getAttribute("d"), saidaValida.assinatura);
+await folha.locator(".tabela-mov tr.saida:not(.cancelada)", { hasText: "Ana Admin" }).waitFor();
+assert.ok(db.pedidos.some((x) => x.includes("/rest/v1/movimentacoes?select=id,assinatura&id=in.(")), "as assinaturas vêm de uma vez");
+await semRolagemLateral(page, "relatório");
+await tela(page, "16-relatorio", true);
+passo("relatório do mês: totais, o que entrou e saiu de cada material, e cada saída com quem acompanhou e a assinatura");
+
+await page.getByRole("button", { name: "Saídas", exact: true }).click();
+await folha.getByRole("heading", { name: "Relatório de saídas" }).waitFor();
+await page.waitForFunction(() => document.querySelectorAll(".tabela-mov tbody tr").length === 2);
+await page.getByRole("button", { name: "Mês passado" }).click();
+await page.getByText("Nenhuma movimentação nesse período com esses filtros.").waitFor();
+assert.ok(await page.getByRole("button", { name: "Imprimir ou salvar PDF" }).isDisabled());
+await page.getByRole("button", { name: "Este mês" }).click();
+await page.getByRole("button", { name: "Entradas e saídas" }).click();
+await page.waitForFunction(() => document.querySelectorAll(".tabela-mov tbody tr").length === 3);
+await page.getByLabel("Filtrar o relatório").fill("c-101");
+await page.waitForFunction(() => document.querySelectorAll(".tabela-mov tbody tr").length === 1);
+await page.getByLabel("Filtrar o relatório").fill("");
+await page.waitForFunction(() => document.querySelectorAll(".tabela-mov tbody tr").length === 3);
+passo("relatório: só saídas, outro período (vazio) e a busca");
+
+const [baixadoRel] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Planilha" }).click()]);
+assert.match(baixadoRel.suggestedFilename(), /^relatorio-sala-aplicacao-direta-\d{4}-\d{2}-01-a-\d{4}-\d{2}-\d{2}\.csv$/);
+assert.equal(readFileSync(await baixadoRel.path(), "utf8").trim().split("\r\n").length, 4);
+await page.locator(".lugar-relatorio:not(.carregando)").waitFor();
+await page.emulateMedia({ media: "print" });
+assert.ok(!(await page.locator("#abas").isVisible()) && !(await page.getByLabel("Filtrar o relatório").isVisible()), "na impressão, só a folha");
+assert.ok(await folha.locator("thead").first().isVisible(), "na impressão, a lista é tabela (com cabeçalho)");
+await tela(page, "17-relatorio-impressao", true);
+await page.emulateMedia({ media: "screen" });
+passo(`relatório em planilha (${baixadoRel.suggestedFilename()}) e na impressão só a folha`);
 
 // estoque
 await page.locator('#abas a[data-rota="estoque"]').click();
@@ -540,13 +661,18 @@ passo("operador registra, mas não vê Acessos nem Vistoria, não cancela, não 
 // ── consulta ──
 await sairPeloMenu(page);
 await entrar(page, "eva.antiga@exemplo-teste.com.br", senhaEva);
+await page.getByText("E-mail ou senha não conferem.").waitFor();
+await entrar(page, "eva.nova@oficina-teste", senhaEva);
 await page.getByRole("heading", { name: "Olá, Eva" }).waitFor();
+passo("o e-mail antigo da Eva não entra mais; o novo entra, com a mesma senha");
 assert.equal(await page.locator(".atalho").count(), 0);
 await semRolagemLateral(page, "início da consulta");
 assert.equal(await page.locator('#abas a[data-rota="saida"]').count(), 0);
 await page.goto(`${SITE}#/saida`);
 await page.getByText("O seu acesso é só de consulta").waitFor();
-passo("consulta só vê: sem botões de saída e entrada");
+await page.goto(`${SITE}#/relatorio`);
+await page.locator(".folha-relatorio .ass-rel svg path").first().waitFor();
+passo("consulta só vê: sem botões de saída e entrada, mas tira o relatório com as assinaturas");
 
 // ── sem internet ──
 await page.evaluate(() => navigator.serviceWorker.ready);
@@ -601,8 +727,20 @@ await pt.getByRole("heading", { name: "Olá, Ana" }).waitFor();
 assert.equal(await pt.evaluate(() => document.documentElement.dataset.tema), "escuro");
 await pt.waitForFunction(() => [...document.querySelectorAll(".mini img")].every((i) => i.complete && i.naturalWidth > 0));
 await tela(pt, "12-tablet-escuro");
-assert.deepEqual(errosTab, [], errosTab.join("\n"));
 passo("claro/escuro no botão ◐, lembrado ao abrir de novo");
+
+// no escuro, o quadro de assinar e a folha do relatório continuam papel (brancos)
+await pt.goto(`${SITE}#/saida`);
+await pt.locator(".assinatura-area").waitFor();
+assert.equal(await pt.locator(".assinatura-area").evaluate((e) => getComputedStyle(e).backgroundColor), "rgb(255, 255, 255)");
+await pt.goto(`${SITE}#/relatorio`);
+await pt.locator(".folha-relatorio .ass-rel svg path").first().waitFor();
+assert.equal(await pt.locator(".folha-relatorio").evaluate((e) => getComputedStyle(e).backgroundColor), "rgb(255, 255, 255)");
+await semRolagemLateral(pt, "tablet relatório");
+await tela(pt, "18-tablet-relatorio-escuro", true);
+if (TELAS) await pt.pdf({ path: join(TELAS, "19-relatorio.pdf"), preferCSSPageSize: true, printBackground: true });
+assert.deepEqual(errosTab, [], errosTab.join("\n"));
+passo("tablet no escuro: o quadro de assinar e a folha do relatório ficam brancos como papel");
 await tab.close();
 
 await navegador.close();

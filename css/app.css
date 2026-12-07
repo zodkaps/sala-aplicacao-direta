@@ -49,6 +49,10 @@
      os botões e a tela de registrar de cada uma levam a cor dela */
   --saida: #D4001F;        --saida-fundo: #fdeef0;    --saida-borda: #f5c5cc;
   --entrada: #12823B;      --entrada-fundo: #eaf6ee;  --entrada-borda: #bfe2cb;
+  /* o papel: o quadro de assinar, a assinatura gravada e a folha do relatório
+     são brancos nos dois temas (o tema escuro não os muda) — é o que sai
+     impresso, e a assinatura fica escura como de caneta */
+  --papel: #ffffff;  --tinta: #1d232b;  --papel-suave: #5b6570;  --papel-linha: #d9dde3;
 
   --raio: 10px;
   --sombra: 0 1px 2px rgba(49, 58, 70, .04), 0 2px 12px rgba(49, 58, 70, .06);
@@ -58,28 +62,31 @@
   --abas: 64px;
 }
 
-:root[data-tema="escuro"] {
-  color-scheme: dark;
-  --fundo: #0d0d0d;
-  --cartao: #1a1a19;
-  --cartao2: #232321;
-  --cartao3: #2c2c2a;
-  --linha: #2c2c2a;
-  --borda: #383835;
-  --texto: #ececea;
-  --suave: #c3c2b7;
-  --fraco: #898781;
-  --marca: #3987e5;
-  --marca-clara: #16263a;
-  --sobre-marca: #ffffff;
-  --foco: #3987e5;
-  --alerta: #ff4d5e;  --alerta-fundo: #331517;
-  --aviso: #fab219;   --aviso-fundo: #33280d;
-  --ok: #2fbf2f;      --ok-fundo: #0f2a10;
-  --saida: #e5323f;        --saida-fundo: #2a1316;    --saida-borda: #5a1f26;
-  --entrada: #24a556;      --entrada-fundo: #10241a;  --entrada-borda: #1f4a30;
-  --sombra: 0 1px 2px rgba(0, 0, 0, .5), 0 4px 14px rgba(0, 0, 0, .35);
-  --sombra-alta: 0 8px 30px rgba(0, 0, 0, .6);
+/* O escuro é só da tela: impresso (relatório, etiquetas) sai sempre no claro. */
+@media screen {
+  :root[data-tema="escuro"] {
+    color-scheme: dark;
+    --fundo: #0d0d0d;
+    --cartao: #1a1a19;
+    --cartao2: #232321;
+    --cartao3: #2c2c2a;
+    --linha: #2c2c2a;
+    --borda: #383835;
+    --texto: #ececea;
+    --suave: #c3c2b7;
+    --fraco: #898781;
+    --marca: #3987e5;
+    --marca-clara: #16263a;
+    --sobre-marca: #ffffff;
+    --foco: #3987e5;
+    --alerta: #ff4d5e;  --alerta-fundo: #331517;
+    --aviso: #fab219;   --aviso-fundo: #33280d;
+    --ok: #2fbf2f;      --ok-fundo: #0f2a10;
+    --saida: #e5323f;        --saida-fundo: #2a1316;    --saida-borda: #5a1f26;
+    --entrada: #24a556;      --entrada-fundo: #10241a;  --entrada-borda: #1f4a30;
+    --sombra: 0 1px 2px rgba(0, 0, 0, .5), 0 4px 14px rgba(0, 0, 0, .35);
+    --sombra-alta: 0 8px 30px rgba(0, 0, 0, .6);
+  }
 }
 
 * { box-sizing: border-box; }
@@ -206,7 +213,7 @@ img { max-width: 100%; }
 .botao.grande { min-height: 54px; font-size: 1.05rem; }
 .botao.largo { width: 100%; }
 
-input[type="text"], input[type="search"], input[type="email"], input[type="password"], select, textarea {
+input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="date"], select, textarea {
   width: 100%; min-height: 46px; padding: .55rem .8rem;
   font: inherit; color: var(--texto); background: var(--cartao);
   border: 1px solid var(--borda); border-radius: var(--raio);
@@ -530,6 +537,8 @@ textarea.colar { min-height: 200px; font: .95rem/1.5 ui-monospace, SFMono-Regula
 .acesso-cabeca { display: flex; flex-direction: column; }
 .acesso-cabeca small { color: var(--suave); overflow-wrap: anywhere; }
 .acesso-campos { display: grid; gap: .5rem; }
+.acesso-mais { display: flex; gap: .5rem; }
+.acesso-mais > .botao { flex: 1 1 auto; }
 .papeis { font-size: .9rem; }
 
 /* ── vistoria ────────────────────────────────────────────────────────────── */
@@ -569,6 +578,114 @@ textarea.colar { min-height: 200px; font: .95rem/1.5 ui-monospace, SFMono-Regula
 .eq-texto strong { font: 700 .88rem var(--fonte-marca); overflow-wrap: anywhere; }
 .eq-texto small { color: #555; font-size: .66rem; margin-top: .2rem; }
 
+/* ── a assinatura de quem retira ────────────────────────────────────────── */
+
+.assinar-resumo { margin: 0 0 .6rem; font-weight: 700; }
+.assinatura { display: grid; gap: .4rem; max-width: 640px; }
+.assinatura-area {
+  position: relative; aspect-ratio: 2 / 1; width: 100%; overflow: hidden;
+  background: var(--papel); border: 2px dashed var(--borda); border-radius: var(--raio);
+  touch-action: none;   /* dentro do quadro o dedo assina; não rola a página */
+}
+.passo.falta .assinatura-area { border-color: var(--alerta); }
+.assinatura-tela {
+  position: absolute; inset: 0; display: block; width: 100%; height: 100%;
+  color: var(--tinta); touch-action: none; cursor: crosshair;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.assinatura-dica {
+  position: absolute; inset: 0 0 30% 0; display: flex; align-items: center; justify-content: center;
+  color: var(--papel-suave); font-weight: 600; pointer-events: none;
+}
+.assinatura-linha { position: absolute; left: 8%; right: 8%; bottom: 24%; border-bottom: 1.5px solid var(--papel-linha); pointer-events: none; }
+.assinatura-acoes { display: flex; justify-content: flex-end; }
+.assinar-aviso { color: var(--aviso); font-weight: 700; margin: .2rem 0 0; }
+.acompanhante {
+  display: flex; gap: .5rem; align-items: flex-start; margin: .9rem 0 0; padding: .6rem .8rem;
+  background: var(--cartao2); border: 1px solid var(--linha); border-radius: 8px;
+}
+.acompanhante .ic { flex: 0 0 auto; margin-top: 2px; color: var(--suave); }
+.acompanhante small { color: var(--suave); font-weight: 400; }
+.assinatura-svg { display: block; width: 100%; height: 100%; color: var(--tinta); }
+.assinatura-ficha { margin: 0 0 1rem; }
+.assinatura-ficha figcaption { color: var(--suave); font-size: .88rem; margin-bottom: .3rem; }
+.assinatura-lugar, .assinatura-feita {
+  display: flex; align-items: center; justify-content: center; height: 120px; max-width: 360px; padding: .4rem;
+  background: var(--papel); color: var(--tinta); border: 1px solid var(--linha); border-radius: 8px;
+}
+.assinatura-feita { margin: .7rem auto; }
+.sem-assinatura { color: var(--papel-suave); font-size: .85rem; font-style: italic; }
+
+/* ── o relatório ──────────────────────────────────────────────────────────── */
+
+.periodo { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; }
+.periodo .campo { margin: 0; flex: 1 1 150px; max-width: 210px; }
+.filtros-relatorio .marcar { margin: 0; }
+.acoes-relatorio { margin: 0 0 1rem; }
+.acoes-relatorio > .botao { flex: 0 1 auto; }
+.status-relatorio { color: var(--suave); margin: 0 0 .8rem; min-height: 1.2em; }
+.status-relatorio:empty { display: none; }
+.lugar-relatorio.carregando { opacity: .55; }
+.folha-relatorio {
+  background: var(--papel); color: var(--tinta); border: 1px solid var(--linha); border-radius: var(--raio);
+  box-shadow: var(--sombra); padding: 1rem; font-size: .9rem;
+}
+.rel-cabeca {
+  display: flex; gap: 1rem; align-items: flex-start; justify-content: space-between;
+  border-bottom: 2px solid var(--azul-makro); padding-bottom: .6rem; margin-bottom: .8rem;
+}
+.rel-cabeca h1 { display: block; margin: 0 0 .2rem; font: 700 1.15rem var(--fonte-marca); color: var(--azul-makro); }
+.rel-cabeca p { margin: 0; color: var(--papel-suave); }
+.rel-cabeca .gerado { font-size: .8rem; }
+.rel-logo { flex: 0 0 auto; margin-top: .2rem; }
+.rel-passou { color: var(--aviso); font-weight: 700; margin: 0 0 .6rem; }
+.rel-numeros { display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; margin: 0 0 .4rem; padding: 0; list-style: none; }
+.rel-numeros strong { font: 700 1.1rem var(--fonte-marca); margin-right: .3rem; }
+.rel-numeros small { color: var(--papel-suave); }
+.folha-relatorio h2 { font: 700 .95rem var(--fonte-marca); color: var(--azul-makro); margin: 1.1rem 0 .4rem; }
+.rolagem-tabela { overflow-x: auto; }
+.tabela-rel { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.tabela-rel th {
+  text-align: left; vertical-align: bottom; font-weight: 700; color: var(--papel-suave);
+  border-bottom: 1.5px solid var(--papel-linha); padding: .35rem .45rem;
+}
+.tabela-rel td { border-bottom: 1px solid var(--papel-linha); padding: .4rem .45rem; vertical-align: top; overflow-wrap: break-word; }
+.tabela-rel .col-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tabela-rel small { display: block; color: var(--papel-suave); font-size: .92em; }
+.tabela-rel tr.cancelada td { color: var(--papel-suave); }
+.tabela-rel tr.cancelada .riscar { text-decoration: line-through; }
+.tabela-rel .cancelou { color: var(--alerta); }
+.tipo-rel { font-weight: 700; white-space: nowrap; }
+.tipo-rel.saida { color: var(--saida); }
+.tipo-rel.entrada { color: var(--entrada); }
+.tabela-mov td:first-child { white-space: nowrap; }
+.tabela-mov .col-material { min-width: 11rem; }
+.ass-rel { width: 160px; }
+.ass-rel .assinatura-svg { width: 150px; height: 60px; }
+.mini-rel { width: 56px; height: 56px; }
+.rel-nota { color: var(--papel-suave); font-size: .8rem; margin: 1rem 0 0; }
+.rel-visto { display: grid; grid-template-columns: 2fr 1fr 2fr; gap: 1.2rem; margin-top: 2.4rem; font-size: .8rem; color: var(--papel-suave); }
+.rel-visto span { border-top: 1px solid var(--tinta); padding-top: .25rem; }
+/* Na tela estreita a lista vira um cartão por movimentação, com o rótulo de
+   cada campo na frente: nada rola para o lado. */
+@media screen and (max-width: 699px) {
+  .folha-relatorio { padding: .8rem; }
+  .rel-logo { width: 84px; height: auto; }
+  .tabela-mov thead { display: none; }
+  .tabela-mov, .tabela-mov tbody, .tabela-mov tr { display: block; width: auto; }
+  .tabela-mov tr { border: 1px solid var(--papel-linha); border-radius: 8px; padding: .35rem .6rem; margin-bottom: .6rem; }
+  .tabela-mov td {
+    display: grid; grid-template-columns: 6.8rem minmax(0, 1fr); gap: .6rem;
+    border: 0; padding: .2rem 0; white-space: normal !important; text-align: left !important;
+  }
+  .tabela-mov td::before { content: attr(data-rotulo); color: var(--papel-suave); font-size: .8rem; }
+  .tabela-mov td.vazia { display: none; }
+  .tabela-mov .col-material { min-width: 0; }
+  .ass-rel { width: auto; }
+  .ass-rel .assinatura-svg { width: 100%; max-width: 220px; height: 80px; }
+  .rel-visto { grid-template-columns: 1fr; gap: 1.6rem; }
+}
+
 @media print {
   @page { size: A4; margin: 8mm; }
   html, body { background: #fff !important; }
@@ -581,6 +698,24 @@ textarea.colar { min-height: 200px; font: .95rem/1.5 ui-monospace, SFMono-Regula
   .eq-texto { font-size: 7.5pt; }
   .eq-texto strong { font-size: 8.5pt; }
   .eq-texto small { font-size: 6pt; }
+  /* o relatório: a folha inteira, a lista com o cabeçalho em cada página e
+     nenhuma movimentação partida ao meio */
+  .folha-relatorio { page: relatorio; border: 0; border-radius: 0; box-shadow: none; padding: 0; font-size: 8.5pt; }
+  .rel-cabeca h1 { font-size: 13pt; }
+  .rolagem-tabela { overflow: visible; }
+  .tabela-rel { font-size: 7.6pt; }
+  .tabela-rel thead { display: table-header-group; }
+  .tabela-rel tr { break-inside: avoid; }
+  .ass-rel { width: 36mm; }
+  .tabela-mov .col-material { min-width: 38mm; }
+  .ass-rel .assinatura-svg { width: 34mm; height: 13mm; }
+  .mini-rel { width: 14mm; height: 14mm; }
+  .rel-nota, .rel-visto { break-inside: avoid; }
+}
+@page relatorio {
+  size: A4;
+  margin: 10mm 8mm 12mm;
+  @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 7pt sans-serif; color: var(--papel-suave, #5b6570); }
 }
 
 /* ── tablet e tela grande ────────────────────────────────────────────────── */

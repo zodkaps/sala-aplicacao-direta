@@ -8,7 +8,7 @@
 // Mudou um arquivo? Mantenha a lista abaixo em dia e suba a VERSAO — o
 // testes/unidade.mjs acusa arquivo de js/ ou css/ que falte na lista.
 
-const VERSAO = "sad-v6";
+const VERSAO = "sad-v7";
 const ARQUIVOS = [
   "./",
   "./index.html",
@@ -33,11 +33,13 @@ const ARQUIVOS = [
   "./js/foto.js",
   "./js/icones.js",
   "./js/qr.js",
+  "./js/assinatura.js",
   "./js/telas/comum.js",
   "./js/telas/entrar.js",
   "./js/telas/inicio.js",
   "./js/telas/registrar.js",
   "./js/telas/historico.js",
+  "./js/telas/relatorio.js",
   "./js/telas/estoque.js",
   "./js/telas/pessoas.js",
   "./js/telas/frotas.js",

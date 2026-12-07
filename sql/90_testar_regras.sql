@@ -19,6 +19,9 @@ declare
   f_mais  text := pasta || gen_random_uuid() || '.jpg';
   f_adm   text := pasta || gen_random_uuid() || '.jpg';
   f_solta text := pasta || gen_random_uuid() || '.jpg';
+  f_ass   text := pasta || gen_random_uuid() || '.jpg';
+  ass     text := 'M10 10l20 5 30 -5 40 10';   -- uma assinatura (traço) válida
+  m_correia bigint;
   p_mec   bigint;
   p_alm   bigint;
   m_graxa bigint;
@@ -58,7 +61,7 @@ begin
   -- as fotos "enviadas" (no bucket, com dono)
   insert into storage.objects (bucket_id, name, owner_id) values
     ('fotos', f_ent, u_op::text), ('fotos', f_sai, u_op::text),
-    ('fotos', f_mais, u_op::text), ('fotos', f_adm, u_admin::text);
+    ('fotos', f_mais, u_op::text), ('fotos', f_adm, u_admin::text), ('fotos', f_ass, u_op::text);
 
   -- ════════════════ operador ════════════════
   perform set_config('request.jwt.claims', json_build_object('sub', u_op, 'role', 'authenticated')::text, true);
@@ -75,23 +78,66 @@ begin
   exception when check_violation then ok := ok + 1;
   end;
 
-  insert into public.movimentacoes (tipo, material_id, quantidade, foto, responsavel_id, entregue_por)
-  values ('entrada', m_graxa, 10, f_ent, p_alm, '  ');
-  insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, frota_id, destino)
-  values ('saida', m_graxa, 3, f_sai, p_mec, p_alm, f_433, 'Eixo traseiro') returning id into mv_sai;
+  insert into public.movimentacoes (tipo, material_id, quantidade, foto, responsavel_id, entregue_por, assinatura)
+  values ('entrada', m_graxa, 10, f_ent, p_alm, '  ', ass);
+  -- a saída manda uma pessoa como acompanhante: o banco a tira (quem acompanha é a conta)
+  insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, frota_id, destino, assinatura)
+  values ('saida', m_graxa, 3, f_sai, p_mec, p_alm, f_433, 'Eixo traseiro', ass) returning id into mv_sai;
 
   select registrado_por::text || '|' || coalesce(entregue_por, 'nulo') into t
     from public.movimentacoes where foto = f_ent;
   if t <> u_op::text || '|nulo' then raise exception using errcode = 'TFAIL', message = 'FALHOU: registrado_por/limpeza: ' || t; end if;
   select saldo into v from public.estoque where id = m_graxa;
   if v <> 7 then raise exception using errcode = 'TFAIL', message = 'FALHOU: saldo depois de entrada 10 e saída 3 = ' || v; end if;
-  select retirante || '|' || responsavel || '|' || registrado_por_nome into t from public.historico where id = mv_sai;
-  if t <> 'T Mecânico|T Almoxarife|T Operador' then raise exception using errcode = 'TFAIL', message = 'FALHOU: histórico: ' || t; end if;
+  select retirante || '|' || coalesce(responsavel, '-') || '|' || coalesce(acompanhou, '-') || '|' || registrado_por_nome
+         || '|' || assinada into t from public.historico where id = mv_sai;
+  if t is distinct from 'T Mecânico|-|T Operador|T Operador|true' then
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: histórico (quem acompanhou é a conta): ' || coalesce(t, 'nulo');
+  end if;
+  select coalesce(mv.assinatura, '-') || '|' || coalesce(h.acompanhou, '-') || '|' || h.assinada into t
+    from public.movimentacoes mv join public.historico h on h.id = mv.id where mv.foto = f_ent;
+  if t is distinct from '-|-|false' then raise exception using errcode = 'TFAIL', message = 'FALHOU: entrada com assinatura: ' || coalesce(t, 'nulo'); end if;
   select frota || '|' || referencia || '|' || codigo into t from public.historico where id = mv_sai;
   if t <> 'T-433|REF-T 123|T900' then raise exception using errcode = 'TFAIL', message = 'FALHOU: frota/referência no histórico: ' || t; end if;
   select referencia into t from public.estoque where id = m_graxa;
   if t is distinct from 'REF-T 123' then raise exception using errcode = 'TFAIL', message = 'FALHOU: referência no estoque'; end if;
-  ok := ok + 5;
+  ok := ok + 6;
+
+  -- a assinatura de quem retirou: obrigatória, no formato, e até 40 mil caracteres
+  begin
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id)
+    values ('saida', m_graxa, 1, f_mais, p_mec);
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: saída sem assinatura entrou';
+  exception when sqlstate 'P0001' then
+    get stacked diagnostics t = message_text;
+    if t not like '%assinatura%' then raise exception using errcode = 'TFAIL', message = 'FALHOU: recusa errada: ' || t; end if;
+    ok := ok + 1;
+  end;
+  begin
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, assinatura)
+    values ('saida', m_graxa, 1, f_mais, p_mec, 'M10 10l5 5"/><script>alert(1)</script>');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: assinatura fora do formato entrou';
+  exception when check_violation then ok := ok + 1;
+  end;
+  begin
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, assinatura)
+    values ('saida', m_graxa, 1, f_mais, p_mec, 'M1 1l' || repeat('1 1 ', 10000) || '1 1');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: assinatura com mais de 40 mil caracteres entrou';
+  exception when check_violation then ok := ok + 1;
+  end;
+  insert into public.materiais (descricao, unidade) values ('T Correia', 'UN') returning id into m_correia;
+  insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, destino, assinatura)
+  values ('saida', m_correia, 1, f_ass, p_mec, 'Oficina', 'M1 1l' || repeat('1 1 ', 7000) || '1 1') returning id into n;
+  if not (select assinada from public.historico where id = n) then
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: assinatura longa (28 mil caracteres) não gravou';
+  end if;
+  ok := ok + 1;
+  begin
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto)
+    values ('entrada', m_graxa, 1, f_mais);
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: entrada sem quem recebeu entrou';
+  exception when sqlstate 'P0001' or check_violation then ok := ok + 1;
+  end;
 
   begin
     insert into public.movimentacoes (tipo, material_id, quantidade, foto, responsavel_id, frota_id)
@@ -107,43 +153,43 @@ begin
   end;
 
   begin
-    insert into public.movimentacoes (tipo, material_id, quantidade, foto, responsavel_id)
-    values ('saida', m_graxa, 1, f_mais, p_alm);
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, responsavel_id, assinatura)
+    values ('saida', m_graxa, 1, f_mais, p_alm, ass);
     raise exception using errcode = 'TFAIL', message = 'FALHOU: saída sem quem retirou entrou';
   exception when check_violation then ok := ok + 1;
   end;
 
   begin
-    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id)
-    values ('saida', m_graxa, 1, f_solta, p_mec, p_alm);
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, assinatura)
+    values ('saida', m_graxa, 1, f_solta, p_mec, p_alm, ass);
     raise exception using errcode = 'TFAIL', message = 'FALHOU: saída com foto que não está no bucket entrou';
   exception when sqlstate 'P0001' then ok := ok + 1;
   end;
 
   begin
-    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id)
-    values ('saida', m_graxa, 1, f_adm, p_mec, p_alm);
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, assinatura)
+    values ('saida', m_graxa, 1, f_adm, p_mec, p_alm, ass);
     raise exception using errcode = 'TFAIL', message = 'FALHOU: saída com foto enviada por outra pessoa entrou';
   exception when sqlstate 'P0001' then ok := ok + 1;
   end;
 
   begin
-    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id)
-    values ('saida', m_graxa, 1, f_sai, p_mec, p_alm);
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, assinatura)
+    values ('saida', m_graxa, 1, f_sai, p_mec, p_alm, ass);
     raise exception using errcode = 'TFAIL', message = 'FALHOU: a mesma foto serviu para dois registros';
   exception when unique_violation then ok := ok + 1;
   end;
 
   begin
-    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id)
-    values ('saida', m_graxa, 0, f_mais, p_mec, p_alm);
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, assinatura)
+    values ('saida', m_graxa, 0, f_mais, p_mec, p_alm, ass);
     raise exception using errcode = 'TFAIL', message = 'FALHOU: quantidade zero entrou';
   exception when check_violation then ok := ok + 1;
   end;
 
   begin
-    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, registrado_por)
-    values ('saida', m_graxa, 1, f_mais, p_mec, p_alm, u_admin);
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, registrado_por, assinatura)
+    values ('saida', m_graxa, 1, f_mais, p_mec, p_alm, u_admin, ass);
     raise exception using errcode = 'TFAIL', message = 'FALHOU: operador assinou como outra pessoa';
   exception when insufficient_privilege then ok := ok + 1;
   end;
@@ -255,8 +301,8 @@ begin
   exception when insufficient_privilege then ok := ok + 1;
   end;
   begin
-    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id)
-    values ('saida', m_graxa, 1, f_mais, p_mec, p_alm);
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, assinatura)
+    values ('saida', m_graxa, 1, f_mais, p_mec, p_alm, ass);
     raise exception using errcode = 'TFAIL', message = 'FALHOU: consulta registrou saída';
   exception when insufficient_privilege then ok := ok + 1;
   end;
@@ -308,8 +354,8 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', u_op, 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
   begin
-    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, frota_id)
-    values ('saida', m_graxa, 1, f_mais, p_mec, p_alm, f_433);
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, frota_id, assinatura)
+    values ('saida', m_graxa, 1, f_mais, p_mec, p_alm, f_433, ass);
     raise exception using errcode = 'TFAIL', message = 'FALHOU: saída para frota desativada entrou';
   exception when sqlstate 'P0001' then
     get stacked diagnostics t = message_text;
@@ -388,6 +434,14 @@ begin
   select count(*) into n from public.listar_acessos() a where a.email like '%@teste.invalid';
   if n <> 4 then raise exception using errcode = 'TFAIL', message = 'FALHOU: listar_acessos trouxe ' || n; end if;
   ok := ok + 1;
+  perform set_config('role', 'postgres', true);
+  update auth.users set email = 't-op-novo@teste.invalid' where id = u_op;
+  select email into t from public.perfis where id = u_op;
+  if t is distinct from 't-op-novo@teste.invalid' then
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: o e-mail trocado não chegou ao perfil: ' || coalesce(t, 'nulo');
+  end if;
+  ok := ok + 1;
+  perform set_config('role', 'authenticated', true);
   perform public.definir_acesso(u_pen, 'consulta', 'T Liberado');
   begin
     perform public.definir_acesso(u_admin, 'operador');
@@ -405,8 +459,8 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', u_op, 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
   begin
-    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id)
-    values ('saida', m_graxa, 1, f_mais, p_mec, p_alm);
+    insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, responsavel_id, assinatura)
+    values ('saida', m_graxa, 1, f_mais, p_mec, p_alm, ass);
     raise exception using errcode = 'TFAIL', message = 'FALHOU: saída de material desativado entrou';
   exception when sqlstate 'P0001' then ok := ok + 1;
   end;
