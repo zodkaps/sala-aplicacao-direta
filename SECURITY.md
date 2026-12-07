@@ -13,12 +13,16 @@ pública. O que protege os dados são as regras do banco (`sql/01_esquema.sql`):
   `apagados`;
 - quem registrou e quando é o banco que grava (não dá para assinar como outra
   pessoa nem mudar a data); a foto tem de ter sido enviada por quem registra;
+- na saída, quem acompanha é a conta logada (o banco ignora uma pessoa
+  escolhida na tela) e quem retira assina com o dedo: sem assinatura o banco
+  recusa a saída, a assinatura só aceita traço (nunca texto ou código) e não
+  se troca depois;
 - ninguém além do administrador vê a lista de contas e os e-mails;
 - as fotos ficam num bucket privado e só abrem por endereço assinado, que
   vence em duas horas;
-- criar conta e trocar senha de outra pessoa passa pela função `acessos`
-  (`supabase/functions/acessos`), que confere que quem pede é administrador.
-  A chave de administrador do Supabase só existe lá, no servidor.
+- criar conta, trocar a senha ou o e-mail de outra pessoa passa pela função
+  `acessos` (`supabase/functions/acessos`), que confere que quem pede é
+  administrador. A chave de administrador do Supabase só existe lá, no servidor.
 
 `sql/90_testar_regras.sql` confere tudo isso no banco fingindo ser cada tipo de
 acesso, e desfaz o que criou.

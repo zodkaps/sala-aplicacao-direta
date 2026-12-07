@@ -7,8 +7,9 @@ Supabase (projeto "Sala de Aplicação Direta", `ogaaapaondalugvezdtd`). O
 
 ## Regras que valem sempre
 
-- **Não inventar dado.** Material, quantidade, quem retirou, quem acompanhou: o
-  que a pessoa não disse fica vazio. Na dúvida, perguntar.
+- **Não inventar dado.** Material, quantidade, quem retirou, quem recebeu: o
+  que a pessoa não disse fica vazio. Na dúvida, perguntar. Assinatura nunca se
+  fabrica: ela só nasce do quadro de assinar, na tela.
 - **Movimentação não se edita.** Engano do dia a dia: cancelar
   (`cancelar_movimentacao`, com motivo) e registrar de novo. Registro de teste:
   o administrador apaga pelo site (`apagar_movimentacao`, com motivo; a cópia
@@ -32,6 +33,28 @@ Supabase (projeto "Sala de Aplicação Direta", `ogaaapaondalugvezdtd`). O
   dos dois). Entrada não tem frota (`entrada_sem_frota`).
 - O material tem `referencia` (do fabricante) e `codigo` (Protheus).
 
+## Saída assinada, relatório
+
+- **Saída contra fraude** (07/12/2026, pedido do PCM): quem acompanha é a conta
+  que registra (`registrado_por`) — o gatilho `antes_de_registrar` zera
+  `responsavel_id` na saída e recusa saída sem `assinatura`. As saídas de antes
+  têm o acompanhante escolhido em `responsavel_id`; a vista `historico` junta os
+  dois em `acompanhou` e diz se foi `assinada`. Entrada continua com quem
+  recebeu (`responsavel_id`, obrigatório: `mov_responsavel_obrigatorio`).
+- A **assinatura** é um caminho SVG: "M x y" e "l dx dy …", inteiros, num quadro
+  de 600 × 300, de 12 a 40 mil caracteres (`assinatura_formato`; o mesmo padrão
+  em `js/assinatura.js`, e o teste de unidade confere que é igual). Não tem
+  update: não se troca. Desenhar de volta é `svgDaAssinatura` (createElementNS,
+  nunca HTML). Na tela de registrar, mudar o que foi assinado (material,
+  quantidade, quem retira, destino) apaga a assinatura (`mudouOQueSeAssina`).
+- **Relatório** (`js/telas/relatorio.js`, menu → Relatório, para quem vê):
+  período e tipo no endereço (`#/relatorio?de=…&ate=…&tipo=…`), até 2000
+  movimentações na tela (`MAXIMO_DO_RELATORIO`), resumo por material sem as
+  canceladas (`resumoDoRelatorio`), folha A4 (`@page relatorio`) com a
+  assinatura de cada saída. O CSV (`csvDoHistorico`) é o mesmo do Histórico,
+  com a coluna "Assinatura de quem retirou" ("Assinada" ou "Sem assinatura"),
+  nunca o traço.
+
 ## Vistoria, acessos e etiquetas
 
 - **Vistoria** é o tipo `ajuste` em `movimentacoes`, só do administrador: o site
@@ -46,6 +69,10 @@ Supabase (projeto "Sala de Aplicação Direta", `ogaaapaondalugvezdtd`). O
   E-mail: `emailValido` (`js/texto.js`, a mesma regra na função), o que o
   navegador e o Supabase aceitam — inclusive domínio sem ponto (`nome@empresa`,
   pedido do PCM, 27/11/2026): é só o nome de entrar, o site não manda e-mail.
+  **Trocar o e-mail** (07/12/2026) é a ação `email` da mesma função (já
+  confirmado, sem mandar e-mail); o gatilho `ao_mudar_email` (auth.users →
+  `perfis.email`) mantém a lista de contas em dia, também quando se troca pelo
+  painel do Supabase.
 - **QR Code** é do próprio site (`js/qr.js`, sem biblioteca de fora), testado
   com os exemplos da norma e lido de volta por `testes/ler_qr.mjs`.
 
@@ -56,7 +83,10 @@ Padrão Makro, o mesmo do painel de programação (`gestaomkt`): azul-marinho
 PCM (26/11/2026): **entrada é verde e saída é vermelha** nos cards da lista,
 nos botões grandes e na tela de registrar (`--entrada` e `--saida` no CSS); Metropolis nos títulos e
 Nunito no texto, cinza como base e a situação num ponto colorido. Claro por
-padrão, escuro no ◐. Cor nova vai como variável no `:root` do `css/app.css`.
+padrão, escuro no ◐ — só na tela (`@media screen`): o que se imprime sai em
+papel claro, e o que é folha (relatório, quadro de assinar) usa as variáveis de
+papel (`--papel`, `--tinta`, `--papel-suave`, `--papel-linha`). Cor nova vai
+como variável no `:root` do `css/app.css`.
 
 ## Segurança
 
@@ -72,6 +102,8 @@ padrão, escuro no ◐. Cor nova vai como variável no `:root` do `css/app.css`.
   `index.html`. A única chave no código é a publicável (`sb_publishable_…`).
 - Quem decide o que cada um pode é o banco (RLS, privilégio por coluna, gatilho
   `antes_de_registrar`, bucket privado sem update/delete), não a tela.
+  `sql/90_testar_regras.sql` termina com "TUDO CERTO: 76 verificações" (ou o
+  que falhou) e desfaz tudo.
 
 ## Testes
 
