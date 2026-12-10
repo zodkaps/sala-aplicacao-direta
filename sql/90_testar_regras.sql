@@ -29,6 +29,11 @@ declare
   f_433   bigint;
   m_filtro bigint;
   p_sem_uso bigint;
+  m_rep   bigint;
+  m_cer   bigint;
+  mv_j    bigint;
+  f_j1    text := pasta || gen_random_uuid() || '.jpg';
+  f_j2    text := pasta || gen_random_uuid() || '.jpg';
   n       bigint;
   t       text;
   v       numeric;
@@ -61,7 +66,8 @@ begin
   -- as fotos "enviadas" (no bucket, com dono)
   insert into storage.objects (bucket_id, name, owner_id) values
     ('fotos', f_ent, u_op::text), ('fotos', f_sai, u_op::text),
-    ('fotos', f_mais, u_op::text), ('fotos', f_adm, u_admin::text), ('fotos', f_ass, u_op::text);
+    ('fotos', f_mais, u_op::text), ('fotos', f_adm, u_admin::text), ('fotos', f_ass, u_op::text),
+    ('fotos', f_j1, u_op::text), ('fotos', f_j2, u_op::text);
 
   -- ════════════════ operador ════════════════
   perform set_config('request.jwt.claims', json_build_object('sub', u_op, 'role', 'authenticated')::text, true);
@@ -431,6 +437,118 @@ begin
   if n <> 2 then raise exception using errcode = 'TFAIL', message = 'FALHOU: cópias de cadastro apagado = ' || n; end if;
   ok := ok + 2;
 
+  -- ── juntar cadastro repetido ──
+  -- o operador cadastra o mesmo material duas vezes e registra em cada um
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', u_op, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  insert into public.materiais (descricao, unidade, referencia) values ('T Tubo certo', 'UN', 'T-REF-1') returning id into m_cer;
+  insert into public.materiais (descricao, unidade, referencia) values ('T Tubo repetido', 'un', 'T-999') returning id into m_rep;
+  insert into public.movimentacoes (tipo, material_id, quantidade, foto, responsavel_id) values ('entrada', m_cer, 2, f_j1, p_alm);
+  insert into public.movimentacoes (tipo, material_id, quantidade, foto, retirante_id, destino, assinatura)
+  values ('saida', m_rep, 1, f_j2, p_mec, 'Matriz', ass) returning id into mv_j;
+  begin
+    perform public.juntar_materiais(m_rep, m_cer, 'operador tentando');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: operador juntou cadastros';
+  exception when insufficient_privilege then ok := ok + 1;
+  end;
+  begin
+    insert into public.juncoes (repetido_id, certo_id, repetido, motivo) values (m_rep, m_cer, '{}', 'operador tentando');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: operador gravou uma junção direto';
+  exception when insufficient_privilege then ok := ok + 1;
+  end;
+
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', u_admin, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  begin
+    perform public.juntar_materiais(m_rep, m_cer, 'oi');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: juntou sem motivo';
+  exception when sqlstate 'P0001' then ok := ok + 1;
+  end;
+  begin
+    perform public.juntar_materiais(m_cer, m_cer, 'ele mesmo, teste');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: juntou um cadastro com ele mesmo';
+  exception when sqlstate 'P0001' then ok := ok + 1;
+  end;
+  begin
+    perform public.juntar_materiais(m_rep, m_graxa, 'unidade diferente, teste');  -- a graxa é KG
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: juntou unidades diferentes';
+  exception when sqlstate 'P0001' then
+    get stacked diagnostics t = message_text;
+    if t not like '%unidades%' then raise exception using errcode = 'TFAIL', message = 'FALHOU: recusa errada: ' || t; end if;
+    ok := ok + 1;
+  end;
+  -- repetido com vistoria: recusa (o saldo do certo ficaria errado)
+  insert into public.movimentacoes (tipo, material_id, quantidade, contado) values ('ajuste', m_rep, 0, 0) returning id into n;
+  begin
+    perform public.juntar_materiais(m_rep, m_cer, 'repetido com vistoria, teste');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: juntou repetido com vistoria';
+  exception when sqlstate 'P0001' then
+    get stacked diagnostics t = message_text;
+    if t not like '%vistoria%' then raise exception using errcode = 'TFAIL', message = 'FALHOU: recusa errada: ' || t; end if;
+    ok := ok + 1;
+  end;
+  perform public.apagar_movimentacao(n, 'vistoria de teste');
+  -- certo com vistoria depois da saída do repetido: a contagem já acertou, recusa
+  insert into public.movimentacoes (tipo, material_id, quantidade, contado) values ('ajuste', m_cer, 0, 2) returning id into n;
+  begin
+    perform public.juntar_materiais(m_rep, m_cer, 'vistoria no meio, teste');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: juntou com vistoria do certo depois da saída';
+  exception when sqlstate 'P0001' then
+    get stacked diagnostics t = message_text;
+    if t not like '%teve vistoria em%' then raise exception using errcode = 'TFAIL', message = 'FALHOU: recusa errada: ' || t; end if;
+    ok := ok + 1;
+  end;
+  -- a vistoria do certo foi antes da saída: aí junta
+  perform set_config('role', 'postgres', true);
+  update public.movimentacoes set registrado_em = registrado_em - interval '1 hour' where id = n;
+  perform set_config('role', 'authenticated', true);
+  select public.juntar_materiais(m_rep, m_cer, ' Cadastrado duas vezes, teste ') into n;
+  if n <> 1 then raise exception using errcode = 'TFAIL', message = 'FALHOU: juntar devolveu ' || n; end if;
+  if exists (select 1 from public.materiais where id = m_rep) then
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: o repetido continua no cadastro';
+  end if;
+  select saldo into v from public.estoque where id = m_cer;
+  if v <> 1 then raise exception using errcode = 'TFAIL', message = 'FALHOU: saldo do certo depois de juntar = ' || v; end if;
+  select material || '|' || retirante || '|' || acompanhou || '|' || assinada || '|' || foto || '|' || destino into t
+    from public.historico where id = mv_j;
+  if t is distinct from 'T Tubo certo|T Mecânico|T Operador|true|' || f_j2 || '|Matriz' then
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: a saída juntada mudou: ' || coalesce(t, 'nulo');
+  end if;
+  select (registrado_por = u_op) and assinatura = ass into strict t from public.movimentacoes where id = mv_j;
+  if t <> 'true' then raise exception using errcode = 'TFAIL', message = 'FALHOU: a saída juntada perdeu quem registrou ou a assinatura'; end if;
+  select certo_id || '|' || (movimentacoes = array[mv_j]) || '|' || (repetido ->> 'descricao') || '|' || (repetido ->> 'referencia')
+         || '|' || motivo || '|' || (feita_por = u_admin) || '|' || feita_por_nome
+    into t from public.juncoes where repetido_id = m_rep;
+  if t is distinct from m_cer || '|true|T Tubo repetido|T-999|Cadastrado duas vezes, teste|true|T Admin' then
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: registro da junção: ' || coalesce(t, 'nulo');
+  end if;
+  select count(*) into n from public.apagados
+   where tabela = 'materiais' and dados ->> 'id' = m_rep::text and motivo like 'Juntado com o cadastro ' || m_cer || ' (T Tubo certo)%';
+  if n <> 1 then raise exception using errcode = 'TFAIL', message = 'FALHOU: cópia do repetido em apagados = ' || n; end if;
+  begin
+    perform public.juntar_materiais(m_rep, m_cer, 'de novo, teste');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: juntou duas vezes';
+  exception when sqlstate 'P0001' then ok := ok + 1;
+  end;
+  ok := ok + 7;
+  -- quem consulta lê a junção (a ficha e a etiqueta QR usam); quem está pendente, não
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', u_con, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  select count(*) into n from public.juncoes where repetido_id = m_rep and movimentacoes @> array[mv_j];
+  if n <> 1 then raise exception using errcode = 'TFAIL', message = 'FALHOU: consulta não lê a junção'; end if;
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', u_pen, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  select count(*) into n from public.juncoes;
+  if n <> 0 then raise exception using errcode = 'TFAIL', message = 'FALHOU: pendente lê ' || n || ' junções'; end if;
+  ok := ok + 2;
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', u_admin, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+
   select count(*) into n from public.listar_acessos() a where a.email like '%@teste.invalid';
   if n <> 4 then raise exception using errcode = 'TFAIL', message = 'FALHOU: listar_acessos trouxe ' || n; end if;
   ok := ok + 1;
@@ -489,6 +607,16 @@ begin
   begin
     perform * from public.listar_acessos();
     raise exception using errcode = 'TFAIL', message = 'FALHOU: sem conta chamou listar_acessos';
+  exception when insufficient_privilege then ok := ok + 1;
+  end;
+  begin
+    perform count(*) from public.juncoes;
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: sem conta leu as junções';
+  exception when insufficient_privilege then ok := ok + 1;
+  end;
+  begin
+    perform public.juntar_materiais(1, 2, 'sem conta tentando');
+    raise exception using errcode = 'TFAIL', message = 'FALHOU: sem conta chamou juntar_materiais';
   exception when insufficient_privilege then ok := ok + 1;
   end;
   perform set_config('role', 'postgres', true);

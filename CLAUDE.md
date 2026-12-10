@@ -14,7 +14,9 @@ Supabase (projeto "Sala de Aplicação Direta", `ogaaapaondalugvezdtd`). O
   (`cancelar_movimentacao`, com motivo) e registrar de novo. Registro de teste:
   o administrador apaga pelo site (`apagar_movimentacao`, com motivo; a cópia
   fica em `apagados`). O Claude não apaga pelo SQL sem a pessoa pedir, e
-  confere antes o que vai sair.
+  confere antes o que vai sair. A única mudança numa movimentação é a do
+  cadastro repetido juntado no certo (`juntar_materiais`, abaixo): ela muda de
+  material e nada mais.
 - **Gravar no banco pede confirmação.** Mudança de esquema vai para
   `sql/01_esquema.sql` (que tem de poder rodar de novo) e é seguida do
   `sql/90_testar_regras.sql` no projeto.
@@ -32,6 +34,22 @@ Supabase (projeto "Sala de Aplicação Direta", `ogaaapaondalugvezdtd`). O
 - Toda saída diz onde vai ser aplicada: `frota_id` ou `destino` (a tela exige um
   dos dois). Entrada não tem frota (`entrada_sem_frota`).
 - O material tem `referencia` (do fabricante) e `codigo` (Protheus).
+- **Cadastro repetido** (10/12/2026, pedido do PCM: a saída foi lançada num
+  cadastro novo, e o material já existia). Para não repetir: a busca pula as
+  palavras pequenas (`VAZIAS` em `js/texto.js`), o seletor mostra os parecidos
+  quando não acha nada, e o cadastro novo mostra os parecidos
+  (`materiaisParecidos`: palavras do nome, referência e código) e pede um
+  segundo toque para cadastrar assim mesmo. Para corrigir: o administrador
+  junta (página do material → Editar → Juntar com outro cadastro,
+  `js/telas/juntar.js`) — `juntar_materiais(repetido, certo, motivo)` passa as
+  movimentações para o certo como estão (só o `material_id` muda: foto,
+  assinatura, data e quem registrou ficam), grava a junção em `juncoes` (com os
+  ids das movimentações), tira o repetido (cópia em `apagados`) e devolve
+  quantas passaram. Recusa unidade diferente, repetido com vistoria e vistoria
+  do certo depois da primeira movimentação válida do repetido. A ficha da
+  movimentação diz de onde veio (`textoDaJuncao`) e `#/material/<repetido>` (a
+  etiqueta QR) abre o certo. Juntar pelo SQL, só com a pessoa pedindo — e de
+  preferência ela mesma, pelo site, que registra quem fez.
 
 ## Saída assinada, relatório
 
@@ -102,7 +120,7 @@ como variável no `:root` do `css/app.css`.
   `index.html`. A única chave no código é a publicável (`sb_publishable_…`).
 - Quem decide o que cada um pode é o banco (RLS, privilégio por coluna, gatilho
   `antes_de_registrar`, bucket privado sem update/delete), não a tela.
-  `sql/90_testar_regras.sql` termina com "TUDO CERTO: 76 verificações" (ou o
+  `sql/90_testar_regras.sql` termina com "TUDO CERTO: 95 verificações" (ou o
   que falhou) e desfaz tudo.
 
 ## Testes

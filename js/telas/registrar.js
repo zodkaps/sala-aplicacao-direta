@@ -16,7 +16,7 @@ import * as supa from "../supa.js";
 import * as D from "../dados.js";
 import { prepararFoto, novoId } from "../foto.js";
 import { icone } from "../icones.js";
-import { caminhoFoto, miniaturaDe, lerQuantidade, formatarQtd, normalizar } from "../texto.js";
+import { caminhoFoto, miniaturaDe, lerQuantidade, formatarQtd, normalizar, materiaisParecidos } from "../texto.js";
 import {
   seletor, detalheMaterial, detalhePessoa, detalheFrota, dialogoMaterial, dialogoPessoa, dialogoFrota,
 } from "./comum.js";
@@ -131,6 +131,7 @@ export function telaRegistrar(raiz, tipo, ctx) {
     itens: () => D.estado.materiais, campos: (m) => [m.descricao, m.referencia, m.codigo, m.local],
     rotulo: (m) => m.descricao, detalhe: detalheMaterial, valor: f.material, foto: (m) => m.foto || null,
     aoMudar: (m) => { f.material = m; mostrarUnidade(); mudouOQueSeAssina(); if (m) { secMaterial.classList.remove("falta"); limparErro(); } },
+    parecidos: (termo, lista) => materiaisParecidos({ descricao: termo, referencia: termo }, lista, 5),
     criar: (termo) => dialogoMaterial({ descricao: termo }), textoCriar: "Cadastrar material",
   });
   const secMaterial = el("section", { class: "passo" },

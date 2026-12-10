@@ -3,7 +3,7 @@
 // (com miniatura) e a ficha de cada uma — com a assinatura de quem retirou,
 // e cancelar e apagar, para o administrador.
 
-import { el, janela, aviso, campo, ocupar, perguntar, confirmar } from "../ui.js";
+import { el, janela, aviso, campo, ocupar, perguntar, confirmar, adiar } from "../ui.js";
 import * as supa from "../supa.js";
 import * as D from "../dados.js";
 import { prepararFoto, novoId } from "../foto.js";
@@ -11,6 +11,7 @@ import { icone } from "../icones.js";
 import { svgDaAssinatura } from "../assinatura.js";
 import {
   filtrar, formatarQtd, quando, dataHora, miniaturaDe, caminhoFoto, termoSeguro, lerQuantidade, UNIDADES, paraCSV,
+  materiaisParecidos,
 } from "../texto.js";
 
 export const detalheMaterial = (m) => [
@@ -84,11 +85,19 @@ export function seletor(o) {
       let achados;
       let dica = "";
       if (!termo) {
+        const sug = o.sugestoes ? o.sugestoes(ativos) : [];
         const rec = D.recentes(o.tipoRecente).map((id) => ativos.find((i) => i.id === id)).filter(Boolean);
-        achados = (rec.length ? rec : ativos).slice(0, 6);
-        dica = !ativos.length ? "O cadastro ainda está vazio." : rec.length ? "Usados por último:" : "Do cadastro:";
+        achados = (sug.length ? sug : rec.length ? rec : ativos).slice(0, 6);
+        dica = !ativos.length ? "O cadastro ainda está vazio."
+          : sug.length ? o.textoSugestoes : rec.length ? "Usados por último:" : "Do cadastro:";
       } else {
         achados = filtrar(ativos, termo, o.campos, 8);
+        // Nada com essas palavras? Mostra os parecidos antes de oferecer o
+        // cadastro novo: o material pode estar cadastrado com outro nome.
+        if (!achados.length && o.parecidos) {
+          achados = o.parecidos(termo, ativos);
+          if (achados.length) dica = "Nada com esse nome. Não será um destes?";
+        }
         if (!achados.length) dica = "Nada encontrado com esse nome.";
       }
       const filhos = [];
@@ -221,12 +230,55 @@ export function dialogoMaterial(inicial = {}) {
     const salvar = el("button", { type: "submit", class: "botao primario" }, editar ? "Salvar" : "Cadastrar");
     foto = campoFotoMaterial(inicial.foto || null);
 
+    // Cadastro novo: os parecidos que já estão no cadastro aparecem enquanto se
+    // escreve (10/12/2026: o mesmo tubo foi cadastrado duas vezes, com nomes
+    // diferentes). Havendo parecido, o primeiro "Cadastrar" pede para conferir;
+    // o segundo cadastra. "Usar este" devolve o que já existe.
+    const parecidos = el("div", { class: "parecidos", hidden: true });
+    let vistos = "";
+    let conferiu = false;
+    function verParecidos() {
+      const lista = materiaisParecidos(
+        { descricao: descricao.value, referencia: referencia.value, codigo: codigo.value },
+        D.estado.materiais.filter((m) => m.ativo), 4);
+      const chave = lista.map((m) => m.id).join(",");
+      if (chave !== vistos) {
+        vistos = chave;
+        conferiu = false;
+        salvar.textContent = "Cadastrar";
+        erro.hidden = true;
+      }
+      parecidos.hidden = !lista.length;
+      parecidos.replaceChildren(...(lista.length ? [
+        el("p", { class: "parecidos-titulo" }, "Já tem material parecido no cadastro. Não é um destes?"),
+        ...lista.map((m) => el("div", { class: "parecido" },
+          miniatura(m.foto, "mini-sel"),
+          el("span", { class: "opcao-texto" }, el("strong", {}, m.descricao), el("small", {}, detalheMaterial(m))),
+          el("button", { type: "button", class: "botao", onclick: () => fechar(m) }, "Usar este"))),
+      ] : []));
+      carregarMiniaturas(parecidos);
+      return lista;
+    }
+    if (!editar) {
+      const depois = adiar(verParecidos, 250);
+      for (const c of [descricao, referencia, codigo]) c.addEventListener("input", depois);
+      verParecidos();
+    }
+
     async function enviar(ev) {
       ev.preventDefault();
       erro.hidden = true;
       const min = minimo.value.trim() ? lerQuantidade(minimo.value) : 0;
       if (descricao.value.trim().length < 2) { erro.textContent = "Escreva a descrição do material."; erro.hidden = false; return; }
       if (!Number.isFinite(min) || min < 0) { erro.textContent = "O estoque mínimo tem de ser um número."; erro.hidden = false; return; }
+      if (!editar && verParecidos().length && !conferiu) {
+        conferiu = true;
+        salvar.textContent = "Não é nenhum destes: cadastrar";
+        erro.textContent = "Confira os parecidos lá em cima. Se for um deles, toque em Usar este; se for outro material, toque de novo em cadastrar.";
+        erro.hidden = false;
+        parecidos.scrollIntoView({ block: "nearest" });
+        return;
+      }
       const linha = {
         descricao: descricao.value.trim(), unidade: unidade.value,
         referencia: referencia.value.trim() || null,
@@ -254,12 +306,16 @@ export function dialogoMaterial(inicial = {}) {
     setTimeout(() => descricao.focus(), 50);
     return el("form", { class: "formulario", onsubmit: enviar },
       campo("Descrição", descricao),
+      parecidos,
       foto.raiz,
       campo("Referência do fabricante", referencia, "O número da peça no catálogo do fabricante. Opcional"),
       campo("Código Protheus", codigo, "Opcional"),
       el("div", { class: "dupla" }, campo("Unidade", unidade), campo("Estoque mínimo", minimo)),
       campo("Onde fica na sala", local, "Opcional"),
       editar && D.ehAdmin() ? el("label", { class: "marcar" }, ativo, " Ativo (desmarque para tirar das listas)") : null,
+      editar && D.ehAdmin() ? el("div", { class: "bloco-juntar" },
+        el("p", {}, "Cadastrado duas vezes? Junte este com o cadastro certo: as movimentações passam para lá, e este sai do estoque."),
+        el("button", { type: "button", class: "botao", onclick: () => fechar("juntar") }, icone("juntar", 18), "Juntar com outro cadastro")) : null,
       erro,
       el("div", { class: "acoes" },
         editar && D.ehAdmin() ? botaoApagar("este material", async () => {
@@ -468,6 +524,20 @@ export async function carregarMiniaturas(raiz) {
   }
 }
 
+/** A movimentação que foi lançada num cadastro repetido e passou para o certo
+ *  (juntar_materiais): de onde veio, quando, quem juntou e por quê. */
+function lerJuncao(id) {
+  const filtro = encodeURIComponent(`{${Number(id)}}`);
+  return supa.ler(`juncoes?select=repetido,feita_em,feita_por_nome,motivo&movimentacoes=cs.${filtro}&order=id.desc&limit=1`)
+    .then((l) => l[0] || null).catch(() => null);
+}
+
+export function textoDaJuncao(j) {
+  const r = j.repetido || {};
+  return `Lançada no cadastro repetido “${r.descricao || "—"}”${r.referencia ? ` (ref. ${r.referencia})` : ""}; ` +
+    `passou para este em ${dataHora(j.feita_em)} por ${j.feita_por_nome || "—"}. Motivo: ${j.motivo}`;
+}
+
 export function abrirMovimento(m, aoMudar) {
   const saida = m.tipo === "saida";
   const ajuste = m.tipo === "ajuste";
@@ -559,10 +629,13 @@ export function abrirMovimento(m, aoMudar) {
       }, icone("lixeira", 18), "Apagar de vez")
       : null;
 
+    const ficha = el("dl", { class: "ficha" }, ...linhas.filter(Boolean).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+    lerJuncao(m.id).then((j) => { if (j) ficha.append(el("dt", {}, "Juntada"), el("dd", {}, textoDaJuncao(j))); });
+
     return [
       m.cancelada_em ? el("p", { class: "faixa-cancelada" }, "Este registro foi cancelado e não conta no saldo.") : null,
       ligacao,
-      el("dl", { class: "ficha" }, ...linhas.filter(Boolean).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
+      ficha,
       saida ? blocoDaAssinatura(m) : null,
       cancelar || apagar ? el("div", { class: "acoes" }, cancelar, apagar) : null,
     ];

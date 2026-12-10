@@ -41,6 +41,13 @@ ponto ou barra ("0986452041" acha "0 986 452 041"). Cada material pode ter uma
 para quem retira conferir que é a peça certa. Material ou pessoa que ainda não
 existe se cadastra na hora, sem sair da saída ou da entrada.
 
+A busca pula as palavras pequenas ("tubo do intercooler" acha "Tubo para
+intercooler") e, quando não acha nada pelo nome, mostra os **parecidos**. Ao
+cadastrar material novo, o site mostra o que já existe parecido (pelo nome, pela
+referência ou pelo código) — **"Já tem material parecido no cadastro. Não é um
+destes?"** — com **Usar este**; para cadastrar assim mesmo, é preciso tocar de
+novo em cadastrar.
+
 ## Regras
 
 - **A foto é obrigatória.** Ela começa a subir assim que é tirada, já reduzida
@@ -52,6 +59,18 @@ existe se cadastra na hora, sem sair da saída ou da entrada.
   e a foto saem, e uma cópia fica guardada na tabela `apagados`.
 - Cadastro (material, pessoa, frota) que já tem movimentação não se apaga:
   desativa-se. O que nunca foi usado, o administrador apaga.
+- **Material cadastrado duas vezes se junta** (desde 10/12/2026): na página do
+  cadastro repetido, o administrador toca em **Editar → Juntar com outro
+  cadastro**, escolhe o certo, confere o saldo de antes e de depois e escreve o
+  motivo. As movimentações passam para o certo **como estão** (foto,
+  assinatura, data e quem registrou), o repetido sai do cadastro (fica uma
+  cópia em `apagados`) e a junção fica registrada: a ficha de cada movimentação
+  diz de que cadastro veio, e a etiqueta QR do repetido abre o certo. O banco
+  recusa juntar unidades diferentes, cadastro repetido que já passou por
+  vistoria, ou quando o certo teve vistoria depois das movimentações do
+  repetido (a contagem já acertou o saldo; aí se cancela a movimentação do
+  repetido). A referência e o código do repetido não passam sozinhos: se forem
+  os certos, põe-se no cadastro certo (Editar).
 - Quem registrou e quando é o banco que grava (a conta logada e a hora do
   servidor) — não dá para assinar como outra pessoa nem mudar a data.
 - **Na saída, quem acompanha é a conta que registra, e quem retira assina**
@@ -76,7 +95,7 @@ existe se cadastra na hora, sem sair da saída ou da entrada.
 | Aguardando liberação | nada (conta antiga, de antes de o administrador criar os acessos) |
 | Só consulta (supervisor) | ver estoque, histórico, fotos e relatório e imprimir etiquetas — não registra nada |
 | Registra entradas e saídas | o de cima, e registrar e cadastrar pessoa e material (com foto) |
-| Administrador | tudo, e fazer a vistoria, cadastrar frotas, editar e apagar cadastros, cancelar e apagar registros, criar acessos, dar senha nova e trocar o e-mail de entrar |
+| Administrador | tudo, e fazer a vistoria, cadastrar frotas, editar, juntar e apagar cadastros, cancelar e apagar registros, criar acessos, dar senha nova e trocar o e-mail de entrar |
 
 Quem decide é o banco (Supabase, com RLS em todas as tabelas e as fotos num
 bucket privado), não a tela: a chave que fica no site é pública por desenho.
@@ -103,13 +122,14 @@ Veja o [SECURITY.md](SECURITY.md).
 - `sql/01_esquema.sql` — tabelas, vistas, regras de acesso, funções do
   administrador e o bucket de fotos. Roda inteiro num projeto novo e pode rodar
   de novo.
-- `sql/90_testar_regras.sql` — testa as regras fingindo ser cada acesso (76
+- `sql/90_testar_regras.sql` — testa as regras fingindo ser cada acesso (95
   verificações) e **desfaz tudo** no fim: termina sempre com um erro de
   propósito, cuja mensagem diz "TUDO CERTO" ou o que falhou.
 
 Tabelas: `perfis` (as contas), `pessoas`, `materiais`, `frotas`, `movimentacoes`
-(entrada, saída com a assinatura, e vistoria) e `apagados` (a cópia do que o
-administrador apagou). Vistas: `estoque` (saldo por material) e `historico`
+(entrada, saída com a assinatura, e vistoria), `apagados` (a cópia do que o
+administrador apagou) e `juncoes` (os cadastros repetidos juntados no certo, e
+quais movimentações passaram). Vistas: `estoque` (saldo por material) e `historico`
 (movimentação com os nomes, quem acompanhou e se foi assinada).
 
 **Plano gratuito do Supabase**: 1 GB de arquivos dá para uns 7 a 10 mil

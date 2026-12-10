@@ -12,14 +12,16 @@
 -- com motivo, e o registro fica (sai só da conta do saldo) — ou, para registro
 -- de teste ou engano, APAGA de vez; o que é apagado fica copiado em `apagados`.
 -- A VISTORIA (tipo 'ajuste') acerta o saldo pelo que foi contado na sala, sem
--- ser entrada nem saída.
+-- ser entrada nem saída. O mesmo material cadastrado duas vezes o administrador
+-- JUNTA no cadastro certo: as movimentações passam para ele como estão, e a
+-- junção fica registrada em `juncoes`.
 --
 -- Papéis (tabela `perfis`, que o site só altera pela função `definir_acesso`):
 --   pendente  conta criada, esperando o administrador liberar — não vê nada
 --   consulta  vê o estoque, o histórico e as fotos (ex.: supervisores)
 --   operador  vê tudo e registra entradas e saídas, cadastra pessoa e material
---   admin     tudo isso, e faz a vistoria, edita e apaga cadastros, cancela e
---             apaga registros, cria e libera acessos
+--   admin     tudo isso, e faz a vistoria, edita, junta e apaga cadastros,
+--             cancela e apaga registros, cria e libera acessos
 -- Ninguém além do administrador vê a lista de contas: o nome de quem registrou
 -- chega ao histórico por `privado.nome_do_perfil`, sem e-mail nem papel.
 
@@ -591,10 +593,108 @@ begin
   return v_foto;
 end $$;
 
+-- Juntar cadastros (10/12/2026): o mesmo material cadastrado duas vezes. As
+-- movimentações do repetido passam para o certo como estão — foto, assinatura,
+-- data, quem registrou —, e o repetido sai do cadastro. É a única vez que uma
+-- movimentação muda, e só de material. Fica registrado em `juncoes` (todos que
+-- veem o histórico leem: a ficha diz de onde a movimentação veio, e a etiqueta
+-- QR do repetido leva ao certo) e, como todo cadastro que sai, em `apagados`.
+-- O banco recusa o que deixaria o saldo errado: unidades diferentes, repetido
+-- que já passou por vistoria, ou certo com vistoria depois das movimentações do
+-- repetido (a contagem já acertou a diferença: juntar contaria duas vezes).
+create table if not exists public.juncoes (
+  id             bigint generated always as identity primary key,
+  repetido_id    bigint not null,   -- o cadastro que saiu (não existe mais)
+  certo_id       bigint not null,   -- para onde as movimentações foram
+  repetido       jsonb not null,    -- a cópia do cadastro que saiu
+  movimentacoes  bigint[] not null default '{}',
+  motivo         text not null check (length(btrim(motivo)) between 5 and 300),
+  feita_por      uuid references public.perfis (id) on delete set null,
+  feita_por_nome text,
+  feita_em       timestamptz not null default now()
+);
+create index if not exists juncoes_repetido on public.juncoes (repetido_id);
+create index if not exists juncoes_movimentacoes on public.juncoes using gin (movimentacoes);
+create index if not exists juncoes_feita_por on public.juncoes (feita_por);
+alter table public.juncoes enable row level security;
+revoke all on public.juncoes from anon, authenticated;
+grant select on public.juncoes to authenticated;
+drop policy if exists juncoes_ler on public.juncoes;
+create policy juncoes_ler on public.juncoes for select to authenticated
+  using ((select privado.pode_ver()));
+-- Sem política de escrita: a junção só nasce pela função abaixo.
+
+create or replace function public.juntar_materiais(p_repetido bigint, p_certo bigint, p_motivo text)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_rep public.materiais;
+  v_cer public.materiais;
+  v_motivo text := left(btrim(coalesce(p_motivo, '')), 300);
+  v_primeira timestamptz;
+  v_vistoria timestamptz;
+  v_ids bigint[];
+begin
+  if not privado.eh_admin() then
+    raise exception 'Só o administrador junta cadastros.' using errcode = '42501';
+  end if;
+  if length(v_motivo) < 5 then
+    raise exception 'Escreva o motivo da junção (ex.: cadastrado duas vezes).' using errcode = 'P0001';
+  end if;
+  if p_repetido is null or p_certo is null or p_repetido = p_certo then
+    raise exception 'Escolha o cadastro certo (outro que não este).' using errcode = 'P0001';
+  end if;
+  -- A mesma trava da vistoria, nos dois, sempre na mesma ordem.
+  perform pg_advisory_xact_lock(least(p_repetido, p_certo));
+  perform pg_advisory_xact_lock(greatest(p_repetido, p_certo));
+  select * into v_rep from public.materiais where id = p_repetido for update;
+  if not found then
+    raise exception 'Este cadastro não existe mais (já foi juntado ou apagado).' using errcode = 'P0001';
+  end if;
+  select * into v_cer from public.materiais where id = p_certo for update;
+  if not found then
+    raise exception 'O cadastro certo não existe mais.' using errcode = 'P0001';
+  end if;
+  if not v_cer.ativo then
+    raise exception 'O cadastro certo está desativado. Ative-o antes de juntar.' using errcode = 'P0001';
+  end if;
+  if upper(btrim(v_rep.unidade)) <> upper(btrim(v_cer.unidade)) then
+    raise exception 'As unidades são diferentes (% e %): acerte a unidade de um dos dois antes de juntar.',
+      v_rep.unidade, v_cer.unidade using errcode = 'P0001';
+  end if;
+  if exists (select 1 from public.movimentacoes where material_id = p_repetido and tipo = 'ajuste') then
+    raise exception 'Este cadastro já passou por vistoria: juntar deixaria o saldo do certo errado. Apague antes a vistoria dele e, depois de juntar, confira o certo.'
+      using errcode = 'P0001';
+  end if;
+  select min(registrado_em) into v_primeira from public.movimentacoes
+   where material_id = p_repetido and cancelada_em is null;
+  select max(registrado_em) into v_vistoria from public.movimentacoes
+   where material_id = p_certo and tipo = 'ajuste' and cancelada_em is null;
+  if v_vistoria >= v_primeira then
+    raise exception 'O cadastro certo teve vistoria em %, depois das movimentações deste: a contagem já acertou o saldo, e juntar contaria a diferença duas vezes. Cancele as movimentações deste cadastro (elas ficam no histórico) e junte de novo.',
+      to_char(v_vistoria at time zone 'America/Fortaleza', 'DD/MM/YYYY HH24:MI') using errcode = 'P0001';
+  end if;
+
+  with movidas as (
+    update public.movimentacoes set material_id = p_certo
+     where material_id = p_repetido
+    returning id)
+  select coalesce(array_agg(id order by id), '{}') into v_ids from movidas;
+
+  insert into public.juncoes (repetido_id, certo_id, repetido, movimentacoes, motivo, feita_por, feita_por_nome)
+  values (p_repetido, p_certo, to_jsonb(v_rep), v_ids, v_motivo, auth.uid(), privado.nome_do_perfil(auth.uid()));
+
+  perform set_config('sad.motivo', left(format('Juntado com o cadastro %s (%s): %s', p_certo, v_cer.descricao, v_motivo), 300), true);
+  delete from public.materiais where id = p_repetido;
+  perform set_config('sad.motivo', '', true);
+  return coalesce(array_length(v_ids, 1), 0);
+end $$;
+
 revoke all on function public.cancelar_movimentacao(bigint, text), public.listar_acessos(),
-  public.definir_acesso(uuid, text, text), public.apagar_movimentacao(bigint, text) from public, anon;
+  public.definir_acesso(uuid, text, text), public.apagar_movimentacao(bigint, text),
+  public.juntar_materiais(bigint, bigint, text) from public, anon;
 grant execute on function public.cancelar_movimentacao(bigint, text), public.listar_acessos(),
-  public.definir_acesso(uuid, text, text), public.apagar_movimentacao(bigint, text) to authenticated;
+  public.definir_acesso(uuid, text, text), public.apagar_movimentacao(bigint, text),
+  public.juntar_materiais(bigint, bigint, text) to authenticated;
 
 -- ── as fotos ───────────────────────────────────────────────────────────────
 -- Bucket privado: a foto só abre por endereço assinado, para quem pode ver.

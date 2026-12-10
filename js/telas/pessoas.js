@@ -48,7 +48,7 @@ export function telaPessoa(raiz, ctx) {
   function desenhar() {
     const p = D.pessoaPorId(id);
     if (!p) { cabeca.replaceChildren(el("p", { class: "nada" }, "Pessoa não encontrada.")); return; }
-    cabeca.replaceChildren(
+    cabeca.replaceChildren(...[
       el("a", { href: "#/pessoas", class: "voltar" }, "‹ Pessoas"),
       el("h1", {}, p.nome),
       el("p", { class: "explica" }, [detalhePessoa(p), p.ativo ? "" : "desativada"].filter(Boolean).join(" · ")),
@@ -57,7 +57,7 @@ export function telaPessoa(raiz, ctx) {
           type: "button", class: "botao",
           onclick: async () => { const r = await dialogoPessoa(p); if (r === "apagado") location.hash = "#/pessoas"; else if (r) desenhar(); },
         }, "Editar")) : null,
-      el("h2", { class: "titulo-secao" }, "Retiradas e acompanhamentos"));
+      el("h2", { class: "titulo-secao" }, "Retiradas e acompanhamentos")].filter(Boolean));
   }
 
   raiz.append(cabeca, lista.raiz);

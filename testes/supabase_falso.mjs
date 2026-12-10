@@ -20,9 +20,10 @@ export function criarBanco() {
     frotas: [],
     movimentacoes: [],
     apagados: [],          // a cópia do que o administrador apagou
+    juncoes: [],           // os cadastros repetidos juntados no certo
     objetos: new Map(),  // caminho -> { bytes, dono, tipo }
     tokens: new Map(),   // token -> id do usuário
-    seq: { pessoas: 0, materiais: 0, frotas: 0, movimentacoes: 0, token: 0 },
+    seq: { pessoas: 0, materiais: 0, frotas: 0, movimentacoes: 0, juncoes: 0, token: 0 },
     pedidos: [],         // registro do que o site pediu (para o teste conferir)
     autoconfirma: true,
     falhar: null,        // (rota) => boolean: força erro de rede
@@ -112,6 +113,10 @@ function compara(linha, col, op, val) {
     case "gt": return x != null && (typeof x === "number" ? x > Number(val) : String(x) > val);
     case "in": return val.replace(/^\(|\)$/g, "").split(",").some((v) => String(x) === String(valorDe(v)));
     case "is": return val === "null" ? x == null : x === valorDe(val);
+    case "cs": {  // a lista contém: movimentacoes=cs.{12}
+      const quer = val.replace(/^\{|\}$/g, "").split(",").filter(Boolean).map(Number);
+      return Array.isArray(x) && quer.every((v) => x.includes(v));
+    }
     case "ilike": {
       let v = val.replace(/^"|"$/g, "");
       const re = new RegExp("^" + v.split("*").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$", "i");
@@ -310,7 +315,41 @@ export async function instalar(context, base, db) {
     if (alvo.startsWith("rpc/")) {
       corpo = texto() || {};
       const nome = alvo.slice(4);
-      if (papel !== "admin") return json(route, 403, { code: "42501", message: `Só o administrador ${nome === "cancelar_movimentacao" ? "cancela um registro" : nome === "apagar_movimentacao" ? "apaga um registro" : "libera acessos"}.` });
+      const so = { cancelar_movimentacao: "cancela um registro", apagar_movimentacao: "apaga um registro", juntar_materiais: "junta cadastros" };
+      if (papel !== "admin") return json(route, 403, { code: "42501", message: `Só o administrador ${so[nome] || "libera acessos"}.` });
+      if (nome === "juntar_materiais") {
+        // as mesmas recusas de public.juntar_materiais, e a mesma cópia
+        const recusa = (message) => json(route, 400, { code: "P0001", message });
+        const motivo = String(corpo.p_motivo || "").trim();
+        if (motivo.length < 5) return recusa("Escreva o motivo da junção (ex.: cadastrado duas vezes).");
+        if (corpo.p_repetido === corpo.p_certo) return recusa("Escolha o cadastro certo (outro que não este).");
+        const rep = db.materiais.find((x) => x.id === corpo.p_repetido);
+        const cer = db.materiais.find((x) => x.id === corpo.p_certo);
+        if (!rep) return recusa("Este cadastro não existe mais (já foi juntado ou apagado).");
+        if (!cer) return recusa("O cadastro certo não existe mais.");
+        if (!cer.ativo) return recusa("O cadastro certo está desativado. Ative-o antes de juntar.");
+        if (rep.unidade.trim().toUpperCase() !== cer.unidade.trim().toUpperCase()) {
+          return recusa(`As unidades são diferentes (${rep.unidade} e ${cer.unidade}): acerte a unidade de um dos dois antes de juntar.`);
+        }
+        const doRep = db.movimentacoes.filter((x) => x.material_id === rep.id);
+        if (doRep.some((x) => x.tipo === "ajuste")) {
+          return recusa("Este cadastro já passou por vistoria: juntar deixaria o saldo do certo errado. Apague antes a vistoria dele e, depois de juntar, confira o certo.");
+        }
+        const primeira = doRep.filter((x) => !x.cancelada_em).map((x) => x.registrado_em).sort()[0];
+        const vistoria = db.movimentacoes.filter((x) => x.material_id === cer.id && x.tipo === "ajuste" && !x.cancelada_em)
+          .map((x) => x.registrado_em).sort().at(-1);
+        if (primeira && vistoria && vistoria >= primeira) {
+          return recusa("O cadastro certo teve vistoria depois das movimentações deste: a contagem já acertou o saldo, e juntar contaria a diferença duas vezes. Cancele as movimentações deste cadastro (elas ficam no histórico) e junte de novo.");
+        }
+        for (const x of doRep) x.material_id = cer.id;
+        db.juncoes.push({
+          id: ++db.seq.juncoes, repetido_id: rep.id, certo_id: cer.id, repetido: { ...rep }, movimentacoes: doRep.map((x) => x.id).sort((a, b) => a - b),
+          motivo, feita_por: eu, feita_por_nome: (db.perfis.find((x) => x.id === eu) || {}).nome || null, feita_em: new Date().toISOString(),
+        });
+        db.materiais.splice(db.materiais.indexOf(rep), 1);
+        db.apagados.push({ tabela: "materiais", dados: rep, motivo: `Juntado com o cadastro ${cer.id} (${cer.descricao}): ${motivo}`, apagado_por: eu });
+        return json(route, 200, doRep.length);
+      }
       if (nome === "apagar_movimentacao") {
         if (String(corpo.p_motivo || "").trim().length < 3) return json(route, 400, { code: "P0001", message: "Escreva por que está apagando (ex.: teste)." });
         const i = db.movimentacoes.findIndex((x) => x.id === corpo.p_id);
@@ -348,6 +387,7 @@ export async function instalar(context, base, db) {
       estoque: () => (podeVer(papel) ? estoque(db) : []),
       historico: () => (podeVer(papel) ? historico(db) : []),
       movimentacoes: () => (podeVer(papel) ? db.movimentacoes : []),
+      juncoes: () => (podeVer(papel) ? db.juncoes : []),
     };
 
     if (metodo === "GET") {

@@ -10,6 +10,7 @@ import * as T from "../js/texto.js";
 import { filtroHistorico, quemAcompanhou } from "../js/telas/comum.js";
 import * as A from "../js/assinatura.js";
 import { resumoDoRelatorio, periodoDoAtalho, MAXIMO_DO_RELATORIO } from "../js/telas/relatorio.js";
+import * as J from "../js/telas/juntar.js";
 import * as QR from "../js/qr.js";
 import { lerQR } from "./ler_qr.mjs";
 import * as FN from "../supabase/functions/acessos/logica.js";
@@ -137,6 +138,49 @@ teste("referência se acha sem espaço, ponto, barra ou traço", () => {
   assert.deepEqual(T.filtrar(l, "0986452041", (x) => [x.d, x.r]).map((x) => x.id), [1]);
   assert.deepEqual(T.filtrar(l, "lgwa21", (x) => [x.d, x.r]).map((x) => x.id), [2]);
   assert.deepEqual(T.filtrar(l, "ab", (x) => [x.d, x.r]).map((x) => x.id), [], "termo curto não casa por pedaço compacto");
+});
+
+teste("busca: \"de\", \"do\", \"para\" não precisam aparecer", () => {
+  const l = [{ id: 1, d: "Tubo Para Intercooler" }, { id: 2, d: "Mangueira de silicone" }];
+  assert.deepEqual(T.filtrar(l, "tubo do intercooler", (x) => [x.d]).map((x) => x.id), [1]);
+  assert.deepEqual(T.filtrar(l, "de", (x) => [x.d]).map((x) => x.id), [2], "só palavra vazia: aí ela vale");
+});
+
+teste("parecidos: o mesmo material com outro nome ou a mesma referência; o que não é fica de fora", () => {
+  assert.deepEqual(T.palavrasChave("Tubo do Intercooler p/ Volvo FH"), ["tubo", "intercooler", "volvo"]);
+  assert.ok(T.mesmaPalavra("mangueira", "mangueiras") && T.mesmaPalavra("intercoler", "intercooler") && T.mesmaPalavra("dianteiro", "dianteira"));
+  assert.ok(!T.mesmaPalavra("porca", "porta") && !T.mesmaPalavra("40981123", "40981124") && !T.mesmaPalavra("tubo", "tubulacao"));
+  const l = [
+    { id: 1, descricao: "Mangueira de Silicone Para Intercooler", referencia: "X-1" },
+    { id: 2, descricao: "Tubo de saída da água", referencia: null },
+    { id: 3, descricao: "Filtro de óleo", referencia: "0 986 452 041", codigo: null },
+    { id: 4, descricao: "Graxa", referencia: null },
+  ];
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Tubo do intercooler" }, l).map((m) => m.id), [1, 2]);
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Tubo para intercooler" }, [...l, { id: 9, descricao: "Tubo do intercooler" }])[0].id, 9,
+    "o mesmo nome escrito de outro jeito vem primeiro");
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Elemento filtrante", referencia: "0986452041" }, l).map((m) => m.id), [3]);
+  assert.deepEqual(T.materiaisParecidos({ id: 4, descricao: "Graxa" }, l), [], "não se acha a si mesmo");
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Correia dentada" }, l), []);
+});
+
+teste("juntar: o resumo das movimentações e o que impede juntar (o mesmo que o banco recusa)", () => {
+  assert.equal(J.contarMovimentos([{ tipo: "saida" }]), "1 saída");
+  assert.equal(J.contarMovimentos([{ tipo: "entrada" }, { tipo: "entrada" }, { tipo: "saida" }, { tipo: "saida", cancelada_em: "x" }]),
+    "2 entradas, 1 saída e 1 cancelada");
+  assert.equal(J.contarMovimentos([]), "nenhuma movimentação");
+  assert.match(J.explicaJuncao("Tubo", [{ tipo: "saida" }]), /^“Tubo” tem 1 saída\. Ela passa para o cadastro certo como está —/);
+  assert.match(J.explicaJuncao("Tubo", [{ tipo: "saida" }, { tipo: "entrada" }]), /tem 1 entrada e 1 saída\. Elas passam .* como estão —/);
+  assert.match(J.explicaJuncao("Tubo", []), /não tem movimentação: juntar só tira este cadastro do estoque\./);
+  const rep = { unidade: "un" }, certo = { unidade: "UN", ultima_vistoria: null };
+  const saida = { tipo: "saida", registrado_em: "2026-12-10T12:59:09Z" };
+  assert.deepEqual(J.impedimentosDaJuncao(rep, certo, [saida]), []);
+  assert.match(J.impedimentosDaJuncao(rep, { unidade: "M" }, [saida])[0], /unidades são diferentes \(un e M\)/);
+  assert.match(J.impedimentosDaJuncao(rep, certo, [saida, { tipo: "ajuste", registrado_em: "2026-12-10T13:00:00Z" }])[0], /já passou por vistoria/);
+  assert.match(J.impedimentosDaJuncao(rep, { ...certo, ultima_vistoria: "2026-12-10T15:00:00Z" }, [saida])[0], /teve vistoria em/);
+  assert.deepEqual(J.impedimentosDaJuncao(rep, { ...certo, ultima_vistoria: "2026-12-09T15:00:00Z" }, [saida]), [], "vistoria antes: junta");
+  assert.deepEqual(J.impedimentosDaJuncao(rep, { ...certo, ultima_vistoria: "2026-12-10T15:00:00Z" }, [{ ...saida, cancelada_em: "x" }]), [],
+    "no repetido só cancelada: junta");
 });
 
 teste("lista de frotas colada do Excel", () => {

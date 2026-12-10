@@ -11,6 +11,11 @@ pública. O que protege os dados são as regras do banco (`sql/01_esquema.sql`):
 - quem só consulta não grava; quem registra não edita, não apaga e não faz
   vistoria; só o administrador apaga, e o que é apagado fica copiado em
   `apagados`;
+- só o administrador junta um cadastro repetido no certo
+  (`juntar_materiais`): a movimentação muda só de material — a foto, a
+  assinatura, a data e quem registrou continuam os mesmos —, a junção fica
+  registrada em `juncoes` (quem fez, quando, o motivo e quais movimentações) e
+  o cadastro repetido fica copiado em `apagados`;
 - quem registrou e quando é o banco que grava (não dá para assinar como outra
   pessoa nem mudar a data); a foto tem de ter sido enviada por quem registra;
 - na saída, quem acompanha é a conta logada (o banco ignora uma pessoa

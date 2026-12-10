@@ -77,8 +77,12 @@ function vigiar(page, erros) {
 /** Nada da tela pode passar da largura do aparelho (nome comprido incluso),
  *  e nenhum "null"/"undefined" pode vazar como texto. */
 async function semRolagemLateral(page, onde) {
-  const vazou = await page.evaluate(() => /\b(null|undefined|NaN)\b/.test(document.body.innerText));
-  assert.ok(!vazou, `${onde}: "null", "undefined" ou "NaN" escrito na tela`);
+  const vazou = await page.evaluate(() => {
+    const t = document.body.innerText;
+    const m = /\b(null|undefined|NaN)\b/.exec(t);
+    return m ? t.slice(Math.max(0, m.index - 60), m.index + 40).replace(/\s+/g, " ") : "";
+  });
+  assert.ok(!vazou, `${onde}: "null", "undefined" ou "NaN" escrito na tela: …${vazou}…`);
   const r = await page.evaluate(() => {
     const larg = window.innerWidth;
     // O que passa da borda mas está dentro de uma caixa que corta (o "…" de
@@ -633,6 +637,81 @@ await tela(page, "15-etiquetas-impressao");
 await page.emulateMedia({ media: "screen" });
 passo("etiqueta QR do material: o QR lido de volta dá o endereço da página dele, e a impressão sai só com a folha");
 
+// ── cadastro repetido: a busca e o cadastro mostram o parecido; o administrador junta ──
+await page.goto(`${SITE}#/saida`);
+await page.getByLabel("Material", { exact: true }).fill("graxa do lítio");
+await page.locator(".opcao", { hasText: "Graxa de lítio" }).waitFor();
+await page.getByLabel("Material", { exact: true }).fill("Graxa azul");
+await page.getByText("Nada com esse nome. Não será um destes?").waitFor();
+await page.locator(".opcao:not(.nova)", { hasText: "Graxa de lítio" }).waitFor();
+await page.locator(".opcao.nova", { hasText: "Graxa azul" }).click();
+const dCad = page.locator("dialog[open]");
+await dCad.locator(".parecido", { hasText: "Graxa de lítio" }).waitFor();
+await dCad.getByRole("button", { name: "Cadastrar" }).click();
+await dCad.getByRole("button", { name: "Não é nenhum destes: cadastrar" }).waitFor();
+await dCad.getByText("Confira os parecidos lá em cima.").waitFor();
+await semRolagemLateral(page, "cadastro com parecido");
+await tela(page, "18-cadastro-parecido");
+await dCad.locator(".parecido", { hasText: "Graxa de lítio" }).getByRole("button", { name: "Usar este" }).click();
+await dCad.waitFor({ state: "detached" });
+await page.locator(".escolhido", { hasText: "Graxa de lítio" }).waitFor();
+assert.ok(!db.materiais.some((m) => m.descricao === "Graxa azul"), "o parecido não virou cadastro novo");
+await page.locator('#abas a[data-rota=""]').click();
+await page.getByText("Descartar esta saída sem registrar?").waitFor();
+await page.getByRole("button", { name: "Descartar" }).click();
+await page.waitForFunction(() => !document.querySelector("dialog[open]") && location.hash !== "#/saida");
+passo("busca sem \"de/do/para\"; sem achar pelo nome, mostra os parecidos; o cadastro novo avisa e \"Usar este\" escolhe o que já existe");
+
+// o mesmo material cadastrado de novo, com uma saída lançada nele (como aconteceu na sala)
+const graxa = db.materiais.find((m) => m.descricao.startsWith("Graxa de lítio"));
+const saldoDe = (id) => db.movimentacoes.filter((x) => x.material_id === id && !x.cancelada_em)
+  .reduce((t, x) => t + (x.tipo === "saida" ? -x.quantidade : x.quantidade), 0);
+const saldoGraxa = saldoDe(graxa.id);
+const repetido = { id: ++db.seq.materiais, codigo: null, referencia: "LGWA-2", foto: null, descricao: "Graxa EP2 azul",
+  unidade: graxa.unidade, minimo: 0, local: null, ativo: true, criado_em: new Date().toISOString(), criado_por: null };
+db.materiais.push(repetido);
+const modelo = db.movimentacoes.find((x) => x.tipo === "saida" && x.assinatura);
+const fotoRep = modelo.foto.replace(/[0-9a-f]{12}\.jpg$/, "000000000042.jpg");
+db.objetos.set(fotoRep, db.objetos.get(modelo.foto));
+const saidaRep = { ...modelo, id: ++db.seq.movimentacoes, material_id: repetido.id, quantidade: 1, foto: fotoRep,
+  registrado_em: new Date().toISOString(), cancelada_em: null, cancelada_por: null, motivo_cancelamento: null };
+db.movimentacoes.push(saidaRep);
+await page.goto(`${SITE}#/material/${repetido.id}`);
+await page.locator(".saldo-grande", { hasText: "-1" }).waitFor();
+await page.getByRole("button", { name: "Editar" }).click();
+await page.locator("dialog[open]").getByRole("button", { name: "Juntar com outro cadastro" }).click();
+const dJun = page.locator("dialog[open]");
+await dJun.getByText("“Graxa EP2 azul” tem 1 saída.").waitFor();
+await dJun.getByText("Parecidos com este:").waitFor();
+await dJun.locator(".opcao", { hasText: "Graxa de lítio" }).click();
+await dJun.getByText(`saldo ${saldoGraxa} → ${saldoGraxa - 1} KG`).waitFor();
+await dJun.getByText("A referência LGWA-2 deste cadastro não passa para o certo").waitFor();
+await dJun.getByRole("button", { name: "Juntar", exact: true }).click();
+await dJun.getByText("Escreva o motivo da junção").waitFor();
+await dJun.getByLabel("Motivo da junção").fill("cadastrado duas vezes, teste");
+await semRolagemLateral(page, "juntar cadastros");
+await tela(page, "19-juntar");
+await dJun.getByRole("button", { name: "Juntar", exact: true }).click();
+await page.locator("dialog[open]").last().getByRole("button", { name: "Juntar", exact: true }).click();
+await page.getByText("Cadastros juntados: 1 movimentação passou para “Graxa de lítio").waitFor();
+await page.waitForFunction((id) => location.hash === `#/material/${id}`, graxa.id);
+await page.locator(".saldo-grande", { hasText: String(saldoGraxa - 1) }).waitFor();
+assert.ok(!db.materiais.includes(repetido), "o repetido saiu do cadastro");
+assert.equal(saidaRep.material_id, graxa.id, "a saída passou para o certo");
+assert.equal(saidaRep.assinatura, modelo.assinatura, "com a mesma assinatura");
+assert.deepEqual(db.juncoes.map((j) => [j.repetido_id, j.certo_id, j.movimentacoes, j.motivo, j.feita_por_nome]),
+  [[repetido.id, graxa.id, [saidaRep.id], "cadastrado duas vezes, teste", "Ana Admin"]]);
+assert.equal(db.apagados.at(-1).dados, repetido);
+passo("o administrador junta o cadastro repetido no certo: a saída passa como estava, o saldo acerta e o repetido sai");
+
+await page.locator(".mov", { hasText: "Graxa de lítio" }).first().click();
+await page.locator("dialog[open] .ficha dd", { hasText: "Lançada no cadastro repetido “Graxa EP2 azul” (ref. LGWA-2)" }).waitFor();
+await page.locator("dialog[open] .fechar").click();
+await page.goto(`${SITE}#/material/${repetido.id}`);
+await page.getByText("Este cadastro foi juntado com outro: abrindo o cadastro certo.").waitFor();
+await page.waitForFunction((id) => location.hash === `#/material/${id}`, graxa.id);
+passo("a ficha diz de onde a saída veio, e o endereço (a etiqueta QR) do repetido abre o certo");
+
 // ── operador ──
 await sairPeloMenu(page);
 await entrar(page, "bruno.operador@oficina-teste", senhaBruno);
@@ -651,6 +730,13 @@ await page.locator("#bmenu").click();
 await page.getByRole("button", { name: "Frotas" }).click();
 await page.locator(".linha-pessoa", { hasText: "Frota C-102" }).waitFor();
 assert.equal(await page.getByRole("button", { name: "Colar lista" }).count(), 0);
+await page.locator(".linha-pessoa", { hasText: "Frota C-101" }).click();
+await page.getByRole("heading", { name: "Frota C-101" }).waitFor();
+await semRolagemLateral(page, "página da frota, para o operador");
+await page.goto(`${SITE}#/pessoas`);
+await page.locator(".linha-pessoa", { hasText: "João Mecânico" }).click();
+await page.getByRole("heading", { name: "João Mecânico" }).waitFor();
+await semRolagemLateral(page, "página da pessoa, para o operador");
 await page.locator(".atalho.saida").count();
 await page.goto(`${SITE}#/saida`);
 await page.getByLabel("Frota", { exact: true }).fill("C-9");

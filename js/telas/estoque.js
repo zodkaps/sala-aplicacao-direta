@@ -1,13 +1,15 @@
 // O estoque da sala (entradas menos saídas de cada material) e a página de cada
 // material, com o histórico dele.
 
-import { el, adiar } from "../ui.js";
+import { el, adiar, aviso } from "../ui.js";
+import * as supa from "../supa.js";
 import * as D from "../dados.js";
 import { filtrar, formatarQtd, situacaoSaldo, quando } from "../texto.js";
 import {
   listaMovimentos, filtroHistorico, dialogoMaterial, titulo, miniatura, carregarMiniaturas, verFoto,
 } from "./comum.js";
 import { dialogoConferir } from "./vistoria.js";
+import { dialogoJuntar } from "./juntar.js";
 import { icone } from "../icones.js";
 
 const ROTULO_SITUACAO = { negativo: "divergência", baixo: "abaixo do mínimo", zerado: "zerado", ok: "" };
@@ -44,7 +46,11 @@ export function telaEstoque(raiz, ctx) {
   busca.addEventListener("input", adiar(() => { f.termo = busca.value; desenhar(); }, 150));
 
   const novo = D.podeRegistrar()
-    ? el("button", { type: "button", class: "botao primario", onclick: async () => { if (await dialogoMaterial({})) desenhar(); } }, "+ Material")
+    ? el("button", {
+      type: "button", class: "botao primario",
+      // o cadastrado (ou o que já existia, no "Usar este") abre na página dele
+      onclick: async () => { const m = await dialogoMaterial({}); if (m) location.hash = `#/material/${m.id}`; },
+    }, "+ Material")
     : null;
 
   raiz.append(
@@ -81,11 +87,29 @@ export function telaMaterial(raiz, ctx) {
     aoMudar: () => desenhar(),
   });
 
+  // A etiqueta QR (ou o link) de um cadastro que foi juntado abre o certo.
+  let procurou = false;
+  async function irParaOCerto() {
+    procurou = true;
+    try {
+      const l = await supa.ler(`juncoes?select=certo_id&repetido_id=eq.${id}&order=id.desc&limit=1`);
+      if (l[0] && location.hash === `#/material/${id}`) {
+        aviso("Este cadastro foi juntado com outro: abrindo o cadastro certo.", "ok", 5000);
+        location.replace(`#/material/${l[0].certo_id}`);
+      }
+    } catch { /* fica o "não encontrado" */ }
+  }
+
   function desenhar() {
     const m = D.materialPorId(id);
-    if (!m) { cabeca.replaceChildren(el("p", { class: "nada" }, "Material não encontrado.")); return; }
+    if (!m) {
+      cabeca.replaceChildren(el("p", { class: "nada" }, "Material não encontrado."));
+      if (!procurou) irParaOCerto();
+      return;
+    }
     const sit = situacaoSaldo(m.saldo, m.minimo);
-    cabeca.replaceChildren(
+    // replaceChildren escreveria "null" na tela: o que é opcional sai antes
+    cabeca.replaceChildren(...[
       el("a", { href: "#/estoque", class: "voltar" }, "‹ Estoque"),
       el("h1", {}, m.descricao),
       m.foto ? el("button", {
@@ -112,10 +136,14 @@ export function telaMaterial(raiz, ctx) {
           type: "button", class: "botao",
           onclick: async () => {
             const r = await dialogoMaterial(m);
-            if (r === "apagado") location.hash = "#/estoque"; else if (r) desenhar();
+            if (r === "apagado") location.hash = "#/estoque";
+            else if (r === "juntar") {
+              const certo = await dialogoJuntar(m);
+              if (certo) location.hash = `#/material/${certo.id}`;
+            } else if (r) desenhar();
           },
         }, "Editar") : null),
-      el("h2", { class: "titulo-secao" }, "Movimentações"));
+      el("h2", { class: "titulo-secao" }, "Movimentações")].filter(Boolean));
     carregarMiniaturas(cabeca);
   }
 

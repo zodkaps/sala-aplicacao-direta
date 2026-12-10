@@ -30,6 +30,7 @@ const DESENHOS = {
   qr: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><path d="M13.5 13.5h3v3h-3zM18.5 18.5h2v2h-2zM16.5 16.5h2v2h-2z"/>',
   imprimir: '<path d="M7 9V3.5h10V9"/><rect x="3.5" y="9" width="17" height="7.5" rx="2"/><path d="M7 14h10v6.5H7z"/>',
   relatorio: '<path d="M6 3.5h8.5l3.5 3.5v13.5H6z"/><path d="M14.5 3.5V7H18"/><path d="M9 10.5h6M9 13.5h4"/><path d="M8.8 18c.9-1.3 1.7-1.3 2.1-.3.4.9 1 .9 1.7-.1.6-.8 1.2-.8 1.6 0"/>',
+  juntar: '<path d="M6 3.5v3a6 6 0 0 0 2.5 4.9L12 14"/><path d="M18 3.5v3a6 6 0 0 1-2.5 4.9L12 14v6.5"/><path d="M8.5 17l3.5 3.5 3.5-3.5"/>',
 };
 
 const TAG = /<(path|circle|rect)\s+([^>]*?)\/>/g;

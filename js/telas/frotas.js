@@ -109,7 +109,7 @@ export function telaFrota(raiz, ctx) {
   function desenhar() {
     const x = D.frotaPorId(id);
     if (!x) { cabeca.replaceChildren(el("p", { class: "nada" }, "Frota não encontrada.")); return; }
-    cabeca.replaceChildren(
+    cabeca.replaceChildren(...[
       el("a", { href: "#/frotas", class: "voltar" }, "‹ Frotas"),
       el("h1", {}, `Frota ${x.numero}`),
       el("p", { class: "explica" }, [detalheFrota(x), x.ativo ? "" : "desativada"].filter(Boolean).join(" · ") || " "),
@@ -118,7 +118,7 @@ export function telaFrota(raiz, ctx) {
           type: "button", class: "botao",
           onclick: async () => { const r = await dialogoFrota(x); if (r === "apagado") location.hash = "#/frotas"; else if (r) desenhar(); },
         }, "Editar")) : null,
-      el("div", { class: "titulo-secao" }, el("h2", {}, "Peças aplicadas nesta frota")));
+      el("div", { class: "titulo-secao" }, el("h2", {}, "Peças aplicadas nesta frota"))].filter(Boolean));
   }
 
   raiz.append(cabeca, lista.raiz);

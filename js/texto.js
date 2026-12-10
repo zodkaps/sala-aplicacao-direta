@@ -14,13 +14,22 @@ export function compacto(s) {
   return normalizar(s).replace(/[^a-z0-9]/g, "");
 }
 
+// As palavras que não dizem o que a peça é: "Tubo DO intercooler" e "Tubo PARA
+// intercooler" são o mesmo tubo. Na busca e na comparação de cadastros, não contam.
+const VAZIAS = new Set(["a", "o", "as", "os", "e", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas",
+  "p", "pra", "pro", "para", "por", "com", "c", "sem", "s", "um", "uma"]);
+
 /** Filtra e ordena uma lista pelo que foi digitado. Cada palavra digitada tem
  *  de aparecer em algum dos campos (ou o termo inteiro, sem espaço nem
- *  pontuação, numa referência); vem primeiro o que COMEÇA com o termo. */
+ *  pontuação, numa referência); vem primeiro o que COMEÇA com o termo.
+ *  "de", "do", "para"… não precisam aparecer: "tubo do intercooler" acha
+ *  "Tubo para intercooler". */
 export function filtrar(lista, termo, campos, limite = 30) {
-  const palavras = normalizar(termo).split(" ").filter(Boolean);
-  if (!palavras.length) return lista.slice(0, limite);
-  const t = palavras.join(" ");
+  const todas = normalizar(termo).split(" ").filter(Boolean);
+  if (!todas.length) return lista.slice(0, limite);
+  const cheias = todas.filter((p) => !VAZIAS.has(p.replace(/[^a-z0-9]/g, "")));
+  const palavras = cheias.length ? cheias : todas;
+  const t = todas.join(" ");
   const tc = compacto(termo);
   const achados = [];
   for (const item of lista) {
@@ -36,6 +45,64 @@ export function filtrar(lista, termo, campos, limite = 30) {
   }
   achados.sort((a, b) => a[0] - b[0]);
   return achados.slice(0, limite).map((a) => a[1]);
+}
+
+/** As palavras que dizem o que a peça é, para comparar cadastros: sem acento,
+ *  sem pontuação, sem "de", "para", "com"… e sem as de uma ou duas letras.
+ *  "Tubo do Intercooler" → ["tubo", "intercooler"]. */
+export function palavrasChave(s) {
+  return [...new Set(normalizar(s).split(/[^a-z0-9]+/).filter((p) => p.length >= 3 && !VAZIAS.has(p)))];
+}
+
+function distancia(a, b) {
+  let antes = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const agora = [i];
+    for (let j = 1; j <= b.length; j++) {
+      agora[j] = Math.min(antes[j] + 1, agora[j - 1] + 1, antes[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    antes = agora;
+  }
+  return antes[b.length];
+}
+
+/** A mesma palavra escrita de outro jeito: no plural ("mangueira" ×
+ *  "mangueiras"), no feminino ou com uma letra errada ("intercoler"; nas
+ *  compridas, duas). Número de peça, só igual: 40981123 não é 40981124. */
+export function mesmaPalavra(a, b) {
+  if (a === b) return true;
+  if (/\d/.test(a) || /\d/.test(b)) return false;
+  const curta = a.length <= b.length ? a : b, longa = curta === a ? b : a;
+  if (longa.length - curta.length > 2) return false;
+  if (curta.length >= 4 && longa.startsWith(curta)) return true;
+  if (curta.length < 6) return false;  // "porca" não é "porta"
+  return distancia(a, b) <= (curta.length >= 8 ? 2 : 1);
+}
+
+/** Os cadastros parecidos com um material (o que está sendo cadastrado, ou o
+ *  repetido que vai ser juntado), do mais parecido para o menos. A mesma
+ *  referência ou o mesmo código, escritos de qualquer jeito (ou o número da
+ *  peça na descrição), pesam mais; depois, as palavras da descrição em comum. */
+export function materiaisParecidos(m, lista, limite = 5) {
+  const numeros = (x) => [compacto(x.referencia), compacto(x.codigo),
+    ...palavrasChave(x.descricao).filter((p) => /\d/.test(p) && p.length >= 4)].filter((p) => p.length >= 3);
+  const nossos = numeros(m);
+  const nossas = palavrasChave(m.descricao);
+  const achados = [];
+  for (const outro of lista) {
+    if (m.id != null && outro.id === m.id) continue;
+    let nota = 0;
+    const deles = numeros(outro);
+    if (nossos.some((x) => deles.includes(x))) nota += 2;
+    const delas = palavrasChave(outro.descricao);
+    if (nossas.length && delas.length) {
+      const comuns = nossas.filter((p) => delas.some((q) => mesmaPalavra(p, q))).length;
+      nota += (2 * comuns) / (nossas.length + delas.length);
+    }
+    if (nota > 0) achados.push([nota, outro]);
+  }
+  achados.sort((x, y) => y[0] - x[0] || String(x[1].descricao).localeCompare(String(y[1].descricao), "pt-BR"));
+  return achados.slice(0, limite).map((x) => x[1]);
 }
 
 /** "2,5" → 2.5 · "1.250,75" → 1250.75 · "3" → 3. Inválido → NaN.
