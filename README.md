@@ -43,8 +43,10 @@ existe se cadastra na hora, sem sair da saída ou da entrada.
 
 A busca pula as palavras pequenas ("tubo do intercooler" acha "Tubo para
 intercooler") e, quando não acha nada pelo nome, mostra os **parecidos**. Ao
-cadastrar material novo, o site mostra o que já existe parecido (pelo nome, pela
-referência ou pelo código) — **"Já tem material parecido no cadastro. Não é um
+cadastrar material novo, o site mostra o que já existe parecido (pela
+referência, pelo código ou pelo nome: o mesmo tipo de peça ou boa parte das
+palavras em comum — a marca do caminhão, o lado, o material e a cor sozinhos
+não contam) — **"Já tem material parecido no cadastro. Não é um
 destes?"** — com **Usar este**; para cadastrar assim mesmo, é preciso tocar de
 novo em cadastrar.
 

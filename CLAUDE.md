@@ -38,8 +38,11 @@ Supabase (projeto "Sala de Aplicação Direta", `ogaaapaondalugvezdtd`). O
   cadastro novo, e o material já existia). Para não repetir: a busca pula as
   palavras pequenas (`VAZIAS` em `js/texto.js`), o seletor mostra os parecidos
   quando não acha nada, e o cadastro novo mostra os parecidos
-  (`materiaisParecidos`: palavras do nome, referência e código) e pede um
-  segundo toque para cadastrar assim mesmo. Para corrigir: o administrador
+  (`materiaisParecidos`: referência e código; pelo nome, o mesmo tipo de peça
+  — a primeira palavra — ou boa parte das palavras em comum, sem contar marca,
+  modelo, lado, material e cor: `NAO_CONTAM`, 22/12/2026, porque no estoque de
+  verdade quase toda peça Volvo saía parecida com as outras) e pede um segundo
+  toque para cadastrar assim mesmo. Para corrigir: o administrador
   junta (página do material → Editar → Juntar com outro cadastro,
   `js/telas/juntar.js`) — `juntar_materiais(repetido, certo, motivo)` passa as
   movimentações para o certo como estão (só o `material_id` muda: foto,

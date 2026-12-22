@@ -79,25 +79,51 @@ export function mesmaPalavra(a, b) {
   return distancia(a, b) <= (curta.length >= 8 ? 2 : 1);
 }
 
+/** Palavras que sozinhas não fazem duas peças parecidas: a marca e o modelo do
+ *  caminhão ou da peça, o lado, o material, a cor e o que serve para qualquer
+ *  peça. No estoque de verdade (22/12/2026), só por terem "Volvo" no nome, quase
+ *  toda peça saía parecida com as outras ("Catalisador Volvo" × "Amortecedor
+ *  dianteiro Volvo"). Número curto (o 540 do FH 540) também não conta. */
+const NAO_CONTAM = new Set([
+  "volvo", "scania", "man", "mercedes", "benz", "renault", "iveco", "daf", "ford", "volkswagen", "xcmg",
+  "randon", "librelato", "facchini", "tgx", "tgs", "tga", "actros", "axor", "atego", "accelo", "constellation",
+  "fmx", "d11", "d13", "d16",
+  "bosch", "skf", "mann", "tecfil", "wega", "fleetguard", "donaldson", "monroe", "cofap", "nakata", "dayco",
+  "gates", "sabo", "elring", "mahle", "sachs", "valeo", "luk", "eaton", "wabco", "knorr", "haldex", "frasle",
+  "lng", "contitech", "hella", "arteb", "osram", "philips",
+  "dianteiro", "dianteira", "traseiro", "traseira", "direito", "direita", "esquerdo", "esquerda",
+  "superior", "inferior", "interno", "interna", "externo", "externa", "lateral", "central",
+  "borracha", "silicone", "aluminio", "aco", "inox", "plastico", "metal", "metalico", "metalica", "cromado", "cromada",
+  "preto", "preta", "branco", "branca", "azul", "vermelho", "vermelha", "amarelo", "amarela", "verde", "cinza",
+  "universal", "simples", "duplo", "dupla", "original", "kit", "jogo", "conjunto", "peca", "completo", "completa",
+  "grande", "pequeno", "pequena", "curto", "curta", "longo", "longa", "curvo", "curva", "reto", "reta", "flexivel",
+]);
+const contaParaParecido = (p) => !NAO_CONTAM.has(p) && !NAO_CONTAM.has(p.replace(/s$/, "")) && !/^\d{1,3}$/.test(p);
+
 /** Os cadastros parecidos com um material (o que está sendo cadastrado, ou o
  *  repetido que vai ser juntado), do mais parecido para o menos. A mesma
  *  referência ou o mesmo código, escritos de qualquer jeito (ou o número da
- *  peça na descrição), pesam mais; depois, as palavras da descrição em comum. */
+ *  peça na descrição), pesam mais. Pelo nome, sem contar a marca, o lado nem o
+ *  material: é parecido o mesmo tipo de peça (a primeira palavra: "Tubo…" ×
+ *  "Tubo…") ou quando boa parte das palavras bate ("Tubo do intercooler" ×
+ *  "Mangueira de silicone para intercooler"). */
 export function materiaisParecidos(m, lista, limite = 5) {
   const numeros = (x) => [compacto(x.referencia), compacto(x.codigo),
     ...palavrasChave(x.descricao).filter((p) => /\d/.test(p) && p.length >= 4)].filter((p) => p.length >= 3);
+  const fortes = (x) => palavrasChave(x.descricao).filter(contaParaParecido);
   const nossos = numeros(m);
-  const nossas = palavrasChave(m.descricao);
+  const nossas = fortes(m);
   const achados = [];
   for (const outro of lista) {
     if (m.id != null && outro.id === m.id) continue;
     let nota = 0;
     const deles = numeros(outro);
     if (nossos.some((x) => deles.includes(x))) nota += 2;
-    const delas = palavrasChave(outro.descricao);
+    const delas = fortes(outro);
     if (nossas.length && delas.length) {
       const comuns = nossas.filter((p) => delas.some((q) => mesmaPalavra(p, q))).length;
-      nota += (2 * comuns) / (nossas.length + delas.length);
+      const dice = (2 * comuns) / (nossas.length + delas.length);
+      if (mesmaPalavra(nossas[0], delas[0]) || dice >= 0.4) nota += dice;
     }
     if (nota > 0) achados.push([nota, outro]);
   }

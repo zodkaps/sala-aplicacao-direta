@@ -162,6 +162,21 @@ teste("parecidos: o mesmo material com outro nome ou a mesma referência; o que 
   assert.deepEqual(T.materiaisParecidos({ descricao: "Elemento filtrante", referencia: "0986452041" }, l).map((m) => m.id), [3]);
   assert.deepEqual(T.materiaisParecidos({ id: 4, descricao: "Graxa" }, l), [], "não se acha a si mesmo");
   assert.deepEqual(T.materiaisParecidos({ descricao: "Correia dentada" }, l), []);
+  // a marca, o lado e o material sozinhos não fazem duas peças parecidas
+  const v = [
+    { id: 11, descricao: "Silencioso Volvo FH" },
+    { id: 12, descricao: "Amortecedor dianteiro Volvo FH D13" },
+    { id: 13, descricao: "Junta da tampa de válvulas Elring" },
+    { id: 14, descricao: "Batente de borracha traseiro" },
+    { id: 15, descricao: "Graxa de lítio EP2 para rolamentos" },
+    { id: 16, descricao: "Embreagem Volvo FH 540" },
+  ];
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Radiador Volvo FH D13" }, v), [], "só a marca e o modelo em comum");
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Filtro Volvo FH 540" }, v), [], "o 540 do modelo não conta");
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Mangueira de borracha traseira" }, v), [], "só o material e o lado em comum");
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Junta da tampa" }, v).map((m) => m.id), [13], "o mesmo tipo de peça");
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Amortecedor traseiro" }, v).map((m) => m.id), [12]);
+  assert.deepEqual(T.materiaisParecidos({ descricao: "Graxa azul" }, v).map((m) => m.id), [15], "o que se digita na busca, curto");
 });
 
 teste("juntar: o resumo das movimentações e o que impede juntar (o mesmo que o banco recusa)", () => {
